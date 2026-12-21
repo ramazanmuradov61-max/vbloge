@@ -1,3 +1,4 @@
+import { photoStack } from "./home.js";
 import { renderPublicLayout } from "../components/layout.js";
 import { escapeHtml } from "../components/ui.js";
 import { authService } from "../services/authService.js";
@@ -10,12 +11,12 @@ export const authView = {
     return renderPublicLayout(`
       <section class="public-demo-card public-entry">
         <div class="public-demo-logo">
-          <span class="brand-mark">v</span>
+          <span class="brand-mark">${icon("logo",{size:24})}</span>
           <strong>vbloge</strong>
         </div>
-        <div class="public-entry-copy">
-          <h1>Вся работа с рекламными интеграциями — в одном месте</h1>
-          <p class="lead">Кампании, блогеры, сделки, чат и выплаты в одном мобильном процессе.</p>
+        <div class="auth-photos">${photoStack()}</div><div class="public-entry-copy">
+          <h1>Бренды и блогеры</h1>
+          <p class="lead">Найдите друг друга, согласуйте идею и проверьте результат кампании.</p>
         </div>
         <div class="public-entry-actions">
           <button class="btn" type="button" id="demo-login"><span>Войти в демо</span>${icon("arrow", { size: 19 })}</button>
@@ -39,7 +40,7 @@ export const authView = {
   mount({ router }) {
     const enter = () => {
       authService.startDemo();
-      demoService.generateDemoData();
+      // Keep the linked Investor seed and any user work across logins.
       router.go("/role");
     };
 

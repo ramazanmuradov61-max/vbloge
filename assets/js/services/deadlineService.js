@@ -55,7 +55,7 @@ export const deadlineService = {
           campaign: campaign?.title || "Кампания",
           blogger: blogger?.name || "Блогер",
           date: deal.due || campaign?.deadline || "Без срока",
-          days: null,
+          days: daysUntil(deal.due || campaign?.deadline),
           status: deal.status,
           action: deal.stageIndex >= 4 ? "Проверить отчет" : "Открыть чат",
           href: deal.stageIndex >= 4 ? `#/deals/${deal.id}` : `#/chat/${deal.chatId}`,

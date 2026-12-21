@@ -1,5 +1,5 @@
+import { demoCreatorId, getDeal, getState, setState } from "../store.js";
 import { dealStages } from "../data.js";
-import { getDeal, getState, setState } from "../store.js";
 
 export const dealMachineStates = [
   "Draft",
@@ -82,7 +82,13 @@ export const dealStateMachineService = {
   canTransition(deal, target) {
     const currentIndex = dealMachineStates.indexOf(this.current(deal));
     const targetIndex = dealMachineStates.indexOf(target);
-    return targetIndex === currentIndex + 1 || target === this.current(deal);
+    const current = this.current(deal);
+    const branches = {
+      "Report Submitted": ["Approved", "Revision Requested"],
+      "Revision Requested": ["Report Submitted", "Approved"],
+      "Approved": ["Published", "Completed"],
+    };
+    return target === current || (branches[current] ? branches[current].includes(target) : targetIndex === currentIndex + 1);
   },
   next(deal) {
     const currentIndex = dealMachineStates.indexOf(this.current(deal));
@@ -91,6 +97,11 @@ export const dealStateMachineService = {
   transition(dealId, target) {
     const deal = getDeal(dealId);
     if (!deal || !this.canTransition(deal, target)) return null;
+    const role=getState().currentRole || "buyer";
+    const creatorTargets=["In Progress","Report Submitted"];
+    if (creatorTargets.includes(target) && (role!=="blogger" || deal.bloggerId!==demoCreatorId)) throw new Error("Это действие доступно автору сделки.");
+    if (["Escrow","Approved","Revision Requested","Published","Completed"].includes(target) && role!=="buyer") throw new Error("Это действие доступно рекламодателю.");
+    if (target==="Reviewed" && (deal.stageIndex<6 || (role==="blogger" && deal.bloggerId!==demoCreatorId))) throw new Error("Отзыв пока недоступен.");
     return saveMachineState(deal.id, target);
   },
   advance(dealId) {
@@ -99,12 +110,12 @@ export const dealStateMachineService = {
     return this.transition(deal.id, this.next(deal));
   },
   markRevisionRequested(dealId) {
-    return saveMachineState(dealId, "Revision Requested");
+    return this.transition(dealId, "Revision Requested");
   },
   markReportSubmitted(dealId) {
-    return saveMachineState(dealId, "Report Submitted");
+    return this.transition(dealId, "Report Submitted");
   },
   markReviewed(dealId) {
-    return saveMachineState(dealId, "Reviewed");
+    return this.transition(dealId, "Reviewed");
   },
 };

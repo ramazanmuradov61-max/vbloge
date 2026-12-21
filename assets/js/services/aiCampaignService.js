@@ -1,7 +1,8 @@
 import { deadlineService } from "./deadlineService.js";
 import { recommendationService } from "./recommendationService.js";
 import { riskService } from "./riskService.js";
-import { addMessage, getCampaign, getChat, getState, saveAiGeneratedMessage, saveAiPlan, setState } from "../store.js";
+import { draftKey } from "./conversationService.js";
+import { actorKey, demoCreatorId, getCampaign, getChat, getState, saveAiGeneratedMessage, saveAiPlan, setState } from "../store.js";
 
 const formatReach = (value) =>
   new Intl.NumberFormat("ru-RU", {
@@ -17,7 +18,7 @@ const forecastForCampaign = (campaign) => {
     reach: formatReach(Math.round(budget * 2.8)),
     cpa: `${Math.max(70, Math.round(240 - progress * 1.2))} ₽`,
     successProbability: `${Math.min(94, 62 + Math.round(progress / 3))}%`,
-    expectedResult: progress > 65 ? "Выше плана по охвату" : "Нужно усилить блогерский пул",
+    expectedResult: progress > 65 ? "Выше плана по охвату" : "Подберите ещё несколько авторов",
   };
 };
 
@@ -28,7 +29,7 @@ const buildPlan = (campaign) => {
     goal: campaign.goal || campaign.description || "Запустить рекламную кампанию и довести сделки до отчета.",
     recommendedBloggers: recommended.map((item) => item.bloggerId),
     recommendedBudget: Math.round(Number(campaign.budget || 0) * 0.92),
-    format: campaign.platform?.includes("Shorts") ? "Shorts + Telegram follow-up" : campaign.platform || "Нативная интеграция",
+    format: campaign.platform?.includes("Shorts") ? "Shorts и пост в Telegram" : campaign.platform || "Нативная интеграция",
     deadlines: deadlineService.list({ campaignId: campaign.id, limit: 3 }).map((item) => item.date),
     risks: risks.map((item) => item.title),
     nextBestStep: recommended[0] ? `Пригласить ${recommended[0].blogger.name} и закрепить KPI в ТЗ.` : "Создать первую сделку и чат.",
@@ -36,12 +37,18 @@ const buildPlan = (campaign) => {
 };
 
 const messageTemplates = {
-  reminder: ({ campaign, blogger }) => `Привет, ${blogger}. Напоминаю по кампании «${campaign.title}»: проверь, пожалуйста, дедлайн и пришли статус по материалам сегодня.`,
-  invite: ({ campaign, blogger }) => `Привет, ${blogger}. Хотим пригласить тебя в кампанию «${campaign.title}». Формат: ${campaign.platform}. Бюджет и сроки готовы обсудить в чате.`,
-  brief: ({ campaign, blogger }) => `${blogger}, уточняю ТЗ по «${campaign.title}»: задача, ключевой смысл, CTA, ограничения бренда, KPI и формат отчета должны быть зафиксированы до старта.`,
-  report: ({ campaign, blogger }) => `${blogger}, пришли, пожалуйста, отчет по «${campaign.title}»: ссылка на публикацию, охват, просмотры, реакции, CTR и скрин статистики.`,
-  complete: ({ campaign, blogger }) => `${blogger}, спасибо за работу по «${campaign.title}». Отчет принят, фиксируем результат и вернемся с повторной интеграцией.`,
+  reminder: ({campaign,blogger}) => `${blogger}, добрый день! Как продвигается съёмка для «${campaign.title}»? Когда сможем посмотреть первый вариант?`,
+  invite: ({campaign,blogger}) => `${blogger}, здравствуйте! Хотим обсудить ещё одну интеграцию для «${campaign.title}». Подскажите, пожалуйста, ближайшие свободные даты.`,
+  brief: ({campaign,blogger}) => `${blogger}, давайте сверим задание для «${campaign.title}». Какие кадры планируете снять и чем закончите публикацию?`,
+  report: ({campaign,blogger}) => `${blogger}, пришлите, пожалуйста, ссылку на публикацию «${campaign.title}» и скриншот статистики с охватом и переходами.`,
+  complete: ({campaign,blogger}) => `${blogger}, спасибо за работу над «${campaign.title}»! Будем рады обсудить следующее размещение.`,
+  clarify: ({campaign}) => `Добрый день! Уточню детали съёмки для «${campaign.title}». Что важно показать в первом кадре? Есть ли обязательная формулировка для финала?`,
+  idea: ({campaign}) => `Предлагаю начать ролик для «${campaign.title}» с короткой истории из жизни и показать продукт в действии. Прислать раскадровку до съёмки?`,
+  check: ({campaign}) => `Готов первый вариант для «${campaign.title}». Посмотрите, пожалуйста, и пришлите замечания одним сообщением с таймкодами.`,
 };
+function accessible(chat,campaignId) {
+  return chat && chat.campaignId===campaignId && (getState().currentRole!=="blogger" || chat.bloggerId===demoCreatorId);
+}
 
 export const aiCampaignService = {
   overview() {
@@ -108,12 +115,14 @@ export const aiCampaignService = {
 
   generateMessage({ type, campaignId, chatId }) {
     const state = getState();
-    const campaign = getCampaign(campaignId) || state.campaigns[0];
-    const chat = getChat(chatId) || state.chatThreads.find((thread) => thread.campaignId === campaign?.id);
-    const blogger = chat ? state.bloggers.find((item) => item.id === chat.bloggerId) : state.bloggers[0];
-    const text = (messageTemplates[type] || messageTemplates.reminder)({ campaign, blogger: blogger?.name || "коллега" });
+    const campaign = getCampaign(campaignId);
+    const chat = getChat(chatId);
+    if (!campaign || !accessible(chat,campaignId) || !Object.hasOwn(messageTemplates,type)) return null;
+    const person = state.bloggers.find(item=>item.id===chat.bloggerId);
+    const blogger = (person?.displayName || person?.name || "Коллега").split(" ")[0];
+    const text = messageTemplates[type]({ campaign,blogger });
     return saveAiGeneratedMessage({
-      type,
+      actor:actorKey(),type,
       campaignId: campaign?.id,
       chatId: chat?.id,
       text,
@@ -122,14 +131,12 @@ export const aiCampaignService = {
 
   insertMessageToChat(messageId) {
     const message = getState().aiGeneratedMessages.find((item) => item.id === messageId);
-    if (!message?.chatId) return null;
-    addMessage(message.chatId, {
-      id: `m-ai-${Date.now()}`,
-      author: "Вы",
-      text: message.text,
-      mine: true,
-      time: "сейчас",
-    });
+    if (!message?.chatId || (message.actor || "buyer")!==actorKey() || !accessible(getChat(message.chatId),message.campaignId)) return null;
+    const key=draftKey(message.chatId);
+    const existing=localStorage.getItem(key) || "";
+    const draft=existing.endsWith(message.text) ? existing : [existing,message.text].filter(Boolean).join("\n");
+    if (draft.length>4000) throw new Error("Сначала сократите черновик в чате.");
+    localStorage.setItem(key,draft);
     return message;
   },
 };

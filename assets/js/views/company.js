@@ -1,6 +1,7 @@
 import { analyticsService } from "../services/analyticsService.js";
 import { companyService } from "../services/companyService.js";
-import { escapeHtml, money, pageHeader, statusBadge } from "../components/ui.js";
+import { escapeHtml, formatDate, money, pageHeader, statusBadge } from "../components/ui.js";
+import { campaignThumbnail } from "../components/premium.js";
 import { icon } from "../components/icons.js";
 
 export const companyView = {
@@ -34,7 +35,7 @@ export const companyView = {
         <section class="product-section company-campaigns">
           <div class="section-title"><h2>Активные кампании</h2><a class="text-link" href="#/campaigns">Все</a></div>
           <div class="stack-list">
-            ${data.campaigns.slice(0, 4).map((campaign) => `<a class="compact-card" href="#/campaigns/${campaign.id}"><span><strong>${escapeHtml(campaign.title)}</strong><small>${money(campaign.budget)} · ${escapeHtml(campaign.deadline)}</small></span>${statusBadge(campaign.status)}</a>`).join("")}
+            ${data.campaigns.slice(0, 4).map((campaign) => `<a class="compact-card profile-campaign-row" href="#/campaigns/${campaign.id}">${campaignThumbnail({campaign,className:"profile-campaign-thumb"})}<span><strong>${escapeHtml(campaign.title)}</strong><small>${money(campaign.budget)} · ${escapeHtml(formatDate(campaign.deadline))}</small></span>${statusBadge(campaign.status)}</a>`).join("")}
           </div>
         </section>
 
@@ -43,7 +44,7 @@ export const companyView = {
             <summary><span>${icon("company", { size: 18 })}<strong>Команда</strong><small>${data.members.length}</small></span>${icon("chevron", { size: 18 })}</summary>
             <div class="disclosure-content">
             <div class="stack-list">
-              ${data.members.map((member) => `<div class="compact-card"><span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.role)} · ${(member.permissions || []).map(escapeHtml).join(", ")}</small></span></div>`).join("")}
+              ${data.members.map((member) => `<div class="compact-card"><span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.role)}</small></span></div>`).join("")}
             </div>
             </div>
           </details>
