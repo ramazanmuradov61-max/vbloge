@@ -1,0 +1,21 @@
+{
+  "name": "vbloge-commercial",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node build.js",
+    "browser": "npm run build && node test/browsers.js",
+    "test:edge": "npm run build && EDGE=1 node test/flows.test.js",
+    "pilot": "npm run build && node test/local.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "miniflare": "^4.20260730.0",
+    "playwright": "^1.56.1",
+    "prettier": "^3.10.3"
+  }
+}

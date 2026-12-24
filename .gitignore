@@ -9,3 +9,5 @@ yarn-error.log*
 dist/
 *.tar.gz
 qa-artifacts/
+
+commercial-candidate/

@@ -1,5 +1,14 @@
 # vbloge SPA
 
+## Самостоятельный маркетплейс и CRM
+
+Серверный пилот от Sites v4 размещён в [commercial](commercial/README.md). Он использует Worker, D1 и R2. В тесте данные общие для трёх раздельных браузерных сессий. Для запуска в Node 24 перейдите в каталог commercial, выполните npm ci и npm run pilot. Встроенный локальный вход предназначен только для синтетических данных. Действующая статическая версия, её маршруты и демо-хранилище сохранены отдельно.
+
+- [Архитектура и базовая версия](docs/CURRENT_ARCHITECTURE.md)
+- [Сценарии тестирования](docs/COMMERCIAL_MVP_PLAN.md)
+- [Результаты и границы проверок](docs/COMMERCIAL_QA.md)
+- [Ограничения запуска](docs/PRODUCTION_BLOCKERS.md)
+
 ## Conversations and negotiations
 
 Open **Чаты** or follow `#/chat/chat-nike-mila`. Use the photo icon for shared work and the menu for the campaign, deal, message drafts and demo participant switch. On a phone the conversation takes the full viewport. From 1051 px the inbox stays next to the thread. The header opens the creator for a buyer and campaign details for a creator. The arrow in those destinations returns to the conversation. Tap message text for reply, copy and edit. Editing is limited to your own newly sent text. Tap a quote to reach its original message.
