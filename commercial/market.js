@@ -197,7 +197,7 @@ export async function market(ctx) {
     }
     const c = await read(db, key),
       buyer = c.buyer_id === u.id
-    check(buyer || (p && eligible(p, c)))
+    check(buyer || (p && eligible(p, c) && platforms.includes(c.platform)))
     if (!write) {
       const offers = await db.all(
         common + ' WHERE o.campaign_id=? AND (o.buyer_id=? OR o.author_id=?)',
@@ -336,6 +336,11 @@ export async function market(ctx) {
     check(o.state === 'pending' && o.version === b.version, 409, 'Предложение изменилось')
     db.guard("EXISTS(SELECT 1 FROM offers WHERE id=? AND version=? AND state='pending')", key, b.version)
     if (op === 'counter') {
+      check(
+        !(await db.one('SELECT member_id FROM suspensions WHERE member_id=?', other)),
+        409,
+        'Кабинет второй стороны приостановлен',
+      )
       const price = num(b.price, 1, o.cap)
       guardCapacity(db, o.campaign_id, price)
       db.run('UPDATE offers SET price=?,version=version+1,proposer=? WHERE id=?', price, u.id, key)
@@ -343,6 +348,7 @@ export async function market(ctx) {
       signal('offer.counter')
     } else if (op === 'accept') {
       mayAccept(o, u.id, b.version)
+      db.guard('NOT EXISTS(SELECT 1 FROM suspensions WHERE member_id=?)', other)
       check(platforms.includes(o.platform))
       guardCapacity(db, o.campaign_id, o.price)
       db.guard(

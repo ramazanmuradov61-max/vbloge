@@ -70,13 +70,15 @@ async function request(path, data, key) {
     body: file ? await data.arrayBuffer() : JSON.stringify(data),
     cache: 'no-store',
   })
+  if (!response.headers.get('content-type')?.includes('application/json'))
+    throw Error('Сессия истекла. Обновите страницу для входа.')
   const out = await response.json()
   if (!response.ok) {
     if (response.status === 401 && me) {
       me = null
       go('home')
     }
-    throw Error(out.error)
+    throw Error(out.error || 'Не удалось выполнить запрос')
   }
   return out
 }
@@ -189,6 +191,111 @@ const states = {
 }
 const can = (p) => me?.permissions.includes(p)
 const clientDate = (value) => (value ? new Date(value).toLocaleString('ru-RU') : '')
+async function oversight() {
+  const data = await request('/admin')
+  const users = data.users
+    .map((m) => {
+      const op = m.reason ? 'resume' : 'suspend'
+      const name = op + m.id
+      submit(name, async (d, k) => {
+        await request('/admin/' + m.id + '/' + op, d, k)
+        go('admin')
+      })
+      const roles = [
+        m.buyer ? 'Рекламодатель' : '',
+        m.blogger ? 'Блогер' : '',
+        m.handle ? '@' + m.handle : '',
+        m.reason ? 'Доступ приостановлен' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      return (
+        '<details><summary>' +
+        esc(m.name) +
+        ' · ' +
+        esc(roles) +
+        '</summary><p>' +
+        esc(clientDate(m.created_at)) +
+        '</p>' +
+        (m.profile ? link('person/' + m.profile, 'Карточка автора') : '') +
+        (m.id === me.id
+          ? '<small>Ваш кабинет владельца</small>'
+          : form(
+              name,
+              m.reason
+                ? '<p>' +
+                    esc(m.reason) +
+                    '</p><small>Профиль и кампании останутся на паузе до повторной публикации.</small>'
+                : '<p>Вход в кабинет будет закрыт. Профиль и наборы будут приостановлены. Активные сделки сохранятся.</p>' +
+                    field('reason', 'Причина') +
+                    flag('confirm', 'Подтверждаю приостановку', false, true),
+              m.reason ? 'Восстановить доступ' : 'Приостановить доступ',
+            )) +
+        '</details>'
+      )
+    })
+    .join('')
+  const group = (title, rows, render) =>
+    '<details><summary>' +
+    title +
+    ' · ' +
+    rows.length +
+    '</summary>' +
+    (rows.map(render).join('') || '<p>Пока нет записей</p>') +
+    '</details>'
+  const active = data.deals.filter((d) => !['cancelled', 'completed'].includes(d.state))
+  return (
+    '<h1>Управление площадкой</h1>' +
+    box(
+      'Обзор',
+      metrics({
+        Участники: data.users.length,
+        Кампании: data.campaigns.length,
+        'В работе': active.length,
+        Споры: active.filter((d) => d.state === 'disputed').length,
+      }),
+    ) +
+    group('Сделки', data.deals, (d) =>
+      box(
+        esc(d.title),
+        '<p>' +
+          esc(d.buyer) +
+          ' · ' +
+          esc(d.author) +
+          '</p><strong>' +
+          esc(status[d.state]) +
+          ' · ' +
+          money(d.amount) +
+          '</strong><p>До ' +
+          esc(d.due) +
+          '</p>',
+      ),
+    ) +
+    group('Кампании', data.campaigns, (c) =>
+      box(
+        esc(c.title),
+        '<p>' +
+          esc(c.name) +
+          ' · ' +
+          esc(status[c.state]) +
+          '</p><strong>' +
+          money(c.used) +
+          ' из ' +
+          money(c.budget) +
+          '</strong><p>Занято ' +
+          c.filled +
+          ' из ' +
+          c.slots +
+          ' · до ' +
+          esc(c.deadline) +
+          '</p>',
+      ),
+    ) +
+    box('Кабинеты', users) +
+    link('home', 'Рабочий день')
+  )
+}
+
 async function workspace(tab, key) {
   let d = await request('/crm')
   if (tab === 'home') {
@@ -210,6 +317,7 @@ async function workspace(tab, key) {
           link('leads', 'Заявки') +
           link('clients', 'Клиенты') +
           link('people', 'Авторы') +
+          link('admin', 'Управление площадкой') +
           '</div>',
       ) +
       (offers ? box('Новые обращения', offers) : '') +
@@ -501,6 +609,10 @@ function personForm(p, self, leadId) {
   )
 }
 async function roster(tab, key, leadId) {
+  if ((tab === 'import' || (tab === 'person' && key === 'new')) && !can('roster'))
+    return box('Только для владельца', link('home', 'В кабинет'))
+  if (tab === 'person' && key === 'self' && !can('respond'))
+    return box('Добавьте кабинет блогера', link('settings', 'В профиль'))
   if (tab === 'import') {
     submit('csv', async (d) => {
       const csv = await d.file.text()
@@ -583,7 +695,7 @@ async function roster(tab, key, leadId) {
       '</section>'
     )
   }
-  if (key === 'self' || key === 'new') {
+  if (tab === 'person' && (key === 'self' || key === 'new')) {
     const lead = leadId ? (await request('/crm')).leads.find((l) => l.id === leadId) : null
     return (
       '<h1>Новый профиль</h1>' +
@@ -927,7 +1039,12 @@ async function marketView(tab, key) {
         button('closed', 'Закрыть набор') +
         '</div>'
     }
-    if (!c.buyer && !c.offers.some((o) => ['pending', 'accepted'].includes(o.state))) {
+    if (
+      !c.buyer &&
+      c.free > 0 &&
+      c.left > 0 &&
+      !c.offers.some((o) => ['pending', 'accepted'].includes(o.state))
+    ) {
       submit('apply', async (d, k) => {
         const a = await request(
           '/campaigns/' + key + '/apply',
@@ -1025,7 +1142,7 @@ async function conversation(key) {
     }
     const opts = Object.entries(steps[o.phase] || {})
       .filter(([, v]) => v[0] === (o.buyer ? 'buyer' : 'author'))
-      .reverse()
+      .sort(([a], [b]) => Number(a === 'revision') - Number(b === 'revision'))
     if (!['completed', 'cancelled', 'disputed'].includes(o.phase)) {
       if (o.phase === 'preparing') opts.push(['cancelled', ['', '', 'Отменить размещение']])
       opts.push(['disputed', ['', '', 'Открыть спор']])
@@ -1245,6 +1362,8 @@ function eventName(event) {
   const [group, code] = event.split('.')
   return (
     {
+      'account.suspend': 'Доступ приостановлен',
+      'account.resume': 'Доступ восстановлен',
       'lead.new': 'Новая заявка',
       'profile.invite': 'Создано приглашение',
       'profile.claimed': 'Автор получил профиль',
@@ -1275,7 +1394,7 @@ function eventName(event) {
 function registration() {
   submit('account', async (d, k) => {
     await request('/register', d, k)
-    go(claim ? 'claim' : restorePath() || 'home')
+    go(claim ? 'claim' : restorePath() || (route().startsWith('u/') ? route() : 'home'))
   })
   const roles = {}
   if (!can('respond')) roles.blogger = 'Блогер'
@@ -1320,7 +1439,7 @@ function nav(tab) {
             link('client/new', 'Добавить клиента') +
             link('leads', 'Заявки')
           : '') +
-        link('lead', 'Обратиться к менеджеру'),
+        (can('crm') ? link('admin', 'Управление площадкой') : link('lead', 'Обратиться к менеджеру')),
     ),
   )
 }
@@ -1334,7 +1453,21 @@ async function page(tab, key, extra) {
       '</section>' +
       box('С сопровождением', link('lead', 'Подобрать блогеров') + link('join', 'Стать блогером vbloge'))
     )
-  if (!me.registered) return box('Добро пожаловать', esc(me.email) + registration())
+  if (!me.registered)
+    return box(
+      me.ownerSetup ? 'Кабинет владельца' : 'Добро пожаловать',
+      esc(me.email) +
+        (me.ownerSetup
+          ? '<p>Выберите основной кабинет. Управление площадкой откроется автоматически.</p>'
+          : '') +
+        registration() +
+        '<a target="_top" class="btn secondary" href="/signout-with-chatgpt">Сменить аккаунт</a>',
+    )
+  if (tab === 'claim' && !claim)
+    return box(
+      'Откройте личную ссылку повторно',
+      '<p>Для защиты профиля ссылка не сохраняется после перезагрузки.</p>' + link('home', 'Главная'),
+    )
   if (tab === 'claim' && claim) {
     submit('claim', async () => {
       const p = await request('/claim', { token: claim, ownership: true })
@@ -1359,9 +1492,7 @@ async function page(tab, key, extra) {
       box(
         'Кабинеты',
         esc(me.email) +
-          '<details><summary>Код аккаунта</summary><code>' +
-          esc(me.accountCode) +
-          '</code></details>' +
+          (can('crm') ? link('home', 'Кабинет владельца') : '') +
           registration() +
           (can('respond') ? link('people', 'Профиль блогера') : '') +
           (can('advertise') ? link('authors', 'Подбор авторов') + link('basket', 'Корзина') : '') +
@@ -1395,6 +1526,7 @@ async function page(tab, key, extra) {
     )
   }
   if (['people', 'person', 'authors', 'import'].includes(tab)) return roster(tab, key, extra)
+  if (can('crm') && tab === 'admin') return oversight()
   if (can('crm') && ['home', 'client', 'clients', 'leads'].includes(tab)) return workspace(tab, key)
   if (['campaign', 'campaigns', 'offers', 'offer', 'basket'].includes(tab)) return marketView(tab, key)
   const offers = await request('/offers')
@@ -1434,6 +1566,8 @@ async function render() {
   const [tab, key, extra] = route().split('/')
   $('#view').textContent = 'Загружаем…'
   try {
+    $('#tabs').innerHTML = ''
+    $('#identity').innerHTML = ''
     const actor = await request('/me')
     if (n !== pageNo) return
     me = actor
@@ -1456,7 +1590,10 @@ async function render() {
     action('retry', render)
     $('#view').innerHTML = box(
       'Не удалось открыть раздел',
-      esc(err.message) + button('retry', 'Повторить') + link('home', 'На главную'),
+      esc(err.message) +
+        button('retry', 'Повторить') +
+        link('home', 'На главную') +
+        '<a target="_top" class="btn secondary" href="/signout-with-chatgpt">Сменить аккаунт</a>',
     )
   }
 }

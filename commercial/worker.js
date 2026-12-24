@@ -1,3 +1,4 @@
+import { admin } from './admin.js'
 import { imageType } from './media.js'
 import { storage, bucket, digest } from './storage.js'
 import { check, str, num, uid, address, slug } from './domain.js'
@@ -40,15 +41,24 @@ async function resolveActor(req, db, env) {
   const subject = req.headers.get('oai-authenticated-user-id')
   if (!subject) return null
   const hash = await digest(subject)
-  const row = await db.one('SELECT id,name,buyer,blogger FROM members WHERE subject=?', hash)
-  const owner = env.OWNER_PIN === hash
-  const email = req.headers.get('oai-authenticated-user-email')
+  const row = await db.one(
+    `SELECT m.id,m.name,m.buyer,m.blogger, o.slot, s.member_id AS suspended
+ FROM members m LEFT JOIN platform_owner o ON m.id=o.member_id
+ LEFT JOIN suspensions s ON m.id=s.member_id WHERE m.subject=?`,
+    hash,
+  )
+  check(!row?.suspended, 403, 'Кабинет приостановлен. Обратитесь к владельцу стенда.')
+  const raw = req.headers.get('oai-authenticated-user-email')
+  const email = raw ? address(raw) : ''
+  const eligible = !!email && !!env.OWNER_EMAIL && email === address(env.OWNER_EMAIL)
+  // Contact permits bootstrap only once. Subsequent requests also require the original site-scoped subject.
+  const owner = eligible && row?.slot === 1
   const permissions = [
     ...(owner ? ['crm', 'staff', 'roster', 'approve'] : []),
     ...(row?.buyer ? ['advertise'] : []),
     ...(row?.blogger ? ['respond'] : []),
   ]
-  return { ...row, registered: !!row, owner, subject: hash, email: email ? address(email) : '', permissions }
+  return { ...row, registered: !!row, owner, subject: hash, email, eligible, permissions }
 }
 async function images(ctx, req, env) {
   const { db, u, key, write, at, audit } = ctx
@@ -102,7 +112,9 @@ async function handle(req, env) {
     at = new Date().toISOString()
   if (write) {
     check(req.headers.get('Origin') === url.origin, 403)
-    const ip = await digest(req.headers.get('CF-Connecting-IP') || 'unknown')
+    const ip = await digest(
+      req.headers.get('oai-authenticated-user-id') || req.headers.get('CF-Connecting-IP') || 'unknown',
+    )
     const now = Date.now(),
       count = await db.one(
         `INSERT INTO quotas(key,count,expires) VALUES(?,1,?) ON CONFLICT(key)
@@ -115,8 +127,7 @@ async function handle(req, env) {
     check(count.count <= (path === 'leads' ? 6 : path === 'files' ? 18 : 160), 429, 'Повторите через минуту')
   }
   const u = await resolveActor(req, db, env)
-  const owner = async () =>
-    env.OWNER_PIN && (await db.one('SELECT id FROM members WHERE subject=?', env.OWNER_PIN))?.id
+  const owner = async () => (await db.one('SELECT member_id FROM platform_owner WHERE slot=1'))?.member_id
   const audit = (action, subject) => db.put('journal', { actor: u?.id || null, action, subject, at })
   const notify = (user_id, event, subject) => {
     if (user_id) db.put('alerts', { user_id, event, subject, created_at: at })
@@ -144,10 +155,11 @@ async function handle(req, env) {
             email: u.email,
             registered: u.registered,
             permissions: u.permissions,
-            accountCode: u.subject,
+            ownerSetup: !u.registered && u.eligible,
           }
         : null,
     )
+  if (env.CLOSED_PILOT === '1') check(u, 401, 'Войдите в закрытый стенд')
   if (path === 'files') return images(ctx, req, env)
   if (!['register', 'leads', 'public'].includes(path)) check(u?.id, 401, 'Войдите в аккаунт')
   let b = {}
@@ -175,6 +187,7 @@ async function handle(req, env) {
         created_at: at,
       })
     else db.run('UPDATE members SET ' + (b.role === 'buyer' ? 'buyer' : 'blogger') + '=1 WHERE id=?', id)
+    if (!u.registered && u.eligible) db.put('platform_owner', { slot: 1, member_id: id })
     db.put('journal', { actor: id, action: 'account.' + b.role, subject: id, at })
     await db.commit()
     return json({ id })
@@ -183,7 +196,7 @@ async function handle(req, env) {
   let receipt
   if (write && path !== 'claim' && op !== 'invite' && !['draft', 'seen'].includes(op)) {
     check(/^[\da-f-]{36}$/i.test(nonce || ''), 400, 'Нет номера операции')
-    const scope = (u?.id || 'guest') + url.pathname
+    const scope = (u?.id || u?.subject || 'guest') + url.pathname
     const fingerprint = await digest(JSON.stringify(b))
     const prior = await db.one(
       'SELECT fingerprint,result FROM receipts WHERE scope=? AND nonce=?',
@@ -200,9 +213,11 @@ async function handle(req, env) {
     .split(',')
     .map(slug)
     .filter((s) => !['instagram', 'facebook'].includes(s))
+  if (write && u?.id) db.guard('NOT EXISTS(SELECT 1 FROM suspensions WHERE member_id=?)', u.id)
   const options = { ...ctx, b, platforms }
   let result
-  if (['public', 'people', 'claim', 'import'].includes(path)) result = await people(options)
+  if (path === 'admin') result = await admin(options)
+  else if (['public', 'people', 'claim', 'import'].includes(path)) result = await people(options)
   else if (['crm', 'leads', 'clients', 'notifications', 'read'].includes(path)) result = await crm(options)
   else result = await market(options)
   check(result !== undefined, 404, 'Раздел не найден')

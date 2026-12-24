@@ -16,7 +16,7 @@ export async function checks() {
       prices: '[{"platform":"vk","format":"Клип","price":1800000}]',
       dates: '[]',
       notes: 'private',
-      data: '{"portfolio":[],"accounts":[]}',
+      data: '{"portfolio":[],"accounts":[{"platform":"vk"}]}',
     }
   const o = {
     id: 'chat',

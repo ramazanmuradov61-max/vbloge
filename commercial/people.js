@@ -204,7 +204,19 @@ export async function people(ctx) {
     }
     case 'pricing':
       check(editable)
-      db.run('UPDATE profiles SET prices=? WHERE id=?', JSON.stringify(priceList(d)), key)
+      const prices = priceList(d)
+      if (p.state === 'published')
+        check(
+          prices.length &&
+            prices.every(
+              (r) =>
+                ctx.platforms.includes(r.platform) &&
+                JSON.parse(p.data).accounts.some((a) => a.platform === r.platform),
+            ),
+          422,
+          'Добавьте площадку или снимите профиль с публикации перед удалением прайса',
+        )
+      db.run('UPDATE profiles SET prices=? WHERE id=?', JSON.stringify(prices), key)
       break
     case 'calendar':
       check(editable)
@@ -213,9 +225,15 @@ export async function people(ctx) {
     case 'publish': {
       check(own && b.authorized === true)
       check(
-        JSON.parse(p.data).accounts.length && JSON.parse(p.prices).length,
+        JSON.parse(p.data).accounts.length &&
+          JSON.parse(p.prices).length &&
+          JSON.parse(p.prices).every(
+            (r) =>
+              ctx.platforms.includes(r.platform) &&
+              JSON.parse(p.data).accounts.some((a) => a.platform === r.platform),
+          ),
         422,
-        'Заполните площадку и прайс',
+        'Укажите статистику и цену для каждой выбранной площадки',
       )
       db.run("UPDATE profiles SET publication_at=?,state='published' WHERE id=?", at, key)
       break

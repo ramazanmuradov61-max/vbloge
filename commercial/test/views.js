@@ -97,7 +97,7 @@ export async function inspectViews(getSource) {
       'owner',
       'm',
       ['roster', 'crm', 'approve'],
-      'home leads people clients client/new settings person/new person/a import',
+      'home admin leads people clients client/new settings person/new person/a import',
     ],
     ['guest', null, [], 'home lead join u/maria'],
   ]) {
@@ -123,6 +123,14 @@ export async function inspectViews(getSource) {
       ],
       '/offers': [o],
       '/offers/o': { ...o, buyer: id === 'b' },
+      '/admin': {
+        users: [
+          { id: 'm', name: 'Владелец' },
+          { id: 'u', name: 'Test', buyer: 1 },
+        ],
+        deals: [],
+        campaigns: [c],
+      },
       '/crm': {
         clients: [],
         leads: [{ id: 'l', company: 'Кафе', kind: 'managed', budget: 3000000 }],

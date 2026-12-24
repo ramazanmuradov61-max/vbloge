@@ -1,12 +1,12 @@
+import { ddl } from './migrations.js'
 import { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
 import worker from '../worker.js'
-import { randomUUID, createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 export function fixture() {
   const sql = new DatabaseSync(':memory:')
   sql.exec('PRAGMA foreign_keys=ON')
-  sql.exec(readFileSync('drizzle/0000_market.sql', 'utf8'))
+  sql.exec(ddl)
   function prepared(query, params = []) {
     const st = sql.prepare(query)
     return {
@@ -39,7 +39,7 @@ export function fixture() {
   const store = new Map()
   const env = {
     DB,
-    OWNER_PIN: createHash('sha256').update('owner').digest('hex'),
+    OWNER_EMAIL: 'owner@example.invalid',
     BUCKET: {
       async get(k) {
         return { body: store.get(k) }

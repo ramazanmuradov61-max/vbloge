@@ -317,3 +317,35 @@ test('only assigned accounts can access CRM and role changes never grant ownersh
   assert.equal(updated.stage, 'discussion')
   assert.equal(updated.notes.length, 2)
 })
+
+test('owner bootstrap, private overview, suspension and access recovery', async (t) => {
+  const x = await setup(t),
+    a = x.client('author'),
+    b = x.client('buyer'),
+    owner = x.client('owner')
+  await register(b)
+  await assert.rejects(b('/admin'), status(403))
+  assert.equal((await owner('/me')).ownerSetup, true)
+  await register(owner)
+  await register(a, 'blogger')
+  const author = (await a('/me')).id
+  const own = (await owner('/me')).id
+  const p = await a('/people', { ...authorData('author'), self: true })
+  await publish(a, p.id)
+  await assert.rejects(
+    a('/people/' + p.id + '/change', { action: 'pricing', value: [], version: 2 }),
+    status(422),
+  )
+  const board = await owner('/admin')
+  assert.equal(board.users.length, 3)
+  assert(!JSON.stringify(board).includes('subject'))
+  await assert.rejects(owner('/admin/' + own + '/suspend', { reason: 'Self' }), status(403))
+  await assert.rejects(b('/admin/' + author + '/suspend', { reason: 'No' }), status(403))
+  await owner('/admin/' + author + '/suspend', { reason: 'Проверка' })
+  await assert.rejects(a('/me'), status(403))
+  await assert.rejects(b('/public/author'), status(404))
+  await owner('/admin/' + author + '/resume', {})
+  assert.equal((await a('/people/' + p.id)).state, 'paused')
+  await publish(a, p.id)
+  assert.equal((await b('/public/author')).id, p.id)
+})

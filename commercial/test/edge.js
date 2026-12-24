@@ -1,6 +1,7 @@
+import { ddl } from './migrations.js'
 import { Miniflare } from 'miniflare'
 import { readFile } from 'node:fs/promises'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 // Only runs in the local test process. No test identities are included in the Worker.
 export async function edge(origin = 'https://fixture.invalid') {
@@ -10,11 +11,11 @@ export async function edge(origin = 'https://fixture.invalid') {
     compatibilityDate: '2025-11-01',
     d1Databases: ['DB'],
     r2Buckets: ['BUCKET'],
-    bindings: { OWNER_PIN: createHash('sha256').update('owner').digest('hex') },
+    bindings: { OWNER_EMAIL: 'owner@example.invalid' },
   })
   try {
     const db = await mf.getD1Database('DB')
-    const ddl = await readFile('drizzle/0000_market.sql', 'utf8')
+
     await db.batch(ddl.split('--> statement-breakpoint').map((s) => db.prepare(s.trim())))
     function dispatch(user, path, method, data, headers = {}) {
       const h = new Headers(headers)

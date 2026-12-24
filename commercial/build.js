@@ -1,4 +1,4 @@
-import { readFile, mkdir, writeFile, copyFile } from 'node:fs/promises'
+import { readFile, mkdir, writeFile, cp } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { build } from 'esbuild'
 // Validate the exact v4 presentation files even in a GitHub checkout or a source archive.
@@ -13,13 +13,14 @@ const config = await readFile('../.openai/hosting.json', 'utf8')
     if (err.code === 'ENOENT') return null
     throw err
   })
-if (config) {
-  if (config.project_id !== 'appgprj_6afc2c6bd40c8191bd8a9e7612c4590f') throw Error('Different Site')
-  if ((config.d1 && config.d1 !== 'DB') || (config.r2 && config.r2 !== 'BUCKET'))
-    throw Error('Review existing bindings')
-  delete config.static
-  Object.assign(config, { d1: 'DB', r2: 'BUCKET' })
-}
+if (
+  config &&
+  (config.static ||
+    config.project_id !== 'appgprj_6b2d386016a08191b50465731bb11d57' ||
+    config.d1 !== 'DB' ||
+    config.r2 !== 'BUCKET')
+)
+  throw Error('Use the separate closed pilot checkout. Never replace v4.')
 const assets = {}
 for (const [url, file, mime] of [
   ['/', 'web/index.html', 'text/html; charset=utf-8'],
@@ -61,4 +62,4 @@ await build({
   outfile: output + '/server/index.js',
 })
 if (config) await writeFile(output + '/.openai/hosting.json', JSON.stringify(config, null, 2))
-await copyFile('drizzle/0000_market.sql', output + '/drizzle/0000_market.sql')
+await cp('drizzle', output + '/drizzle', { recursive: true })
