@@ -1,5 +1,6 @@
 # vbloge SPA
 
+[Фаза 3 · Авторизация, импорт, восстановление и оценка нагрузки](docs/PHASE3.md)
 ## Закрытый стенд · Фаза 2
 
 [Открыть приложение](https://vbloge-closed-pilot.gernika7.chatgpt.site/) · [Вход владельца, проверка и ограничения](docs/CLOUD_PILOT.md)

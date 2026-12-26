@@ -110,6 +110,7 @@ async function handle(req, env) {
   const write = req.method === 'POST',
     db = storage(env),
     at = new Date().toISOString()
+  const u = await resolveActor(req, db, env)
   if (write) {
     check(req.headers.get('Origin') === url.origin, 403)
     const ip = await digest(
@@ -124,9 +125,12 @@ async function handle(req, env) {
         now,
         now,
       )
-    check(count.count <= (path === 'leads' ? 6 : path === 'files' ? 18 : 160), 429, 'Повторите через минуту')
+    check(
+      count.count <= (path === 'leads' ? 6 : path === 'files' ? (u?.owner ? 110 : 18) : 160),
+      429,
+      'Повторите через минуту',
+    )
   }
-  const u = await resolveActor(req, db, env)
   const owner = async () => (await db.one('SELECT member_id FROM platform_owner WHERE slot=1'))?.member_id
   const audit = (action, subject) => db.put('journal', { actor: u?.id || null, action, subject, at })
   const notify = (user_id, event, subject) => {

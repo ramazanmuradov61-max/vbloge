@@ -21,8 +21,18 @@ if (
     config.r2 !== 'BUCKET')
 )
   throw Error('Use the separate closed pilot checkout. Never replace v4.')
-const assets = {}
+const module = await build({
+  entryPoints: ['web/table.js'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  minify: true,
+})
+const assets = {
+  '/table.js': ['text/javascript', Buffer.from(module.outputFiles[0].contents).toString('base64')],
+}
 for (const [url, file, mime] of [
+  ['/template.csv', 'web/template.csv', 'text/csv; charset=utf-8'],
   ['/', 'web/index.html', 'text/html; charset=utf-8'],
   ['/commercial.css', 'web/commercial.css', 'text/css'],
   ['/client.js', 'web/client.js', 'text/javascript'],

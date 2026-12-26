@@ -126,7 +126,11 @@ document.addEventListener('input', (e) => {
   if (e.target.form) delete e.target.form.dataset.key
 })
 const agreement = () => '<small>Тестовый контур. Используйте только вымышленные данные.</small>'
-const accountLinks = () => '<a class="btn" target="_top" href="/signin-with-chatgpt">Войти через ChatGPT</a>'
+const independent = () => document.querySelector('meta[name=independent]')?.content === 'yes'
+const accountLinks = () =>
+  independent()
+    ? '<a class="btn" href="/account?back=' + encodeURIComponent(route()) + '">Войти</a>'
+    : '<a class="btn" target="_top" href="/signin-with-chatgpt">Войти через ChatGPT</a>'
 const kinds = { self: 'Самостоятельная закупка', managed: 'Подбор с менеджером', open: 'Открытая кампания' }
 function leadPage(blogger) {
   submit('lead', async (d, key) => {
@@ -306,6 +310,7 @@ async function workspace(tab, key) {
       .join('')
     return (
       '<h1>Рабочий день</h1>' +
+      link('demo', 'Демонстрация vbloge') +
       box(
         'Задачи',
         metrics({
@@ -614,20 +619,72 @@ async function roster(tab, key, leadId) {
   if (tab === 'person' && key === 'self' && !can('respond'))
     return box('Добавьте кабинет блогера', link('settings', 'В профиль'))
   if (tab === 'import') {
-    submit('csv', async (d) => {
-      const csv = await d.file.text()
-      const result = await request('/import', { csv, confirm: false })
-      $('#preview').innerHTML =
-        result.rows
-          .map(
-            (row) => '<p>' + row.line + ' · ' + esc(row.name) + ' — ' + esc(row.error || 'Готово') + '</p>',
-          )
-          .join('') +
-        (result.rows.some((r) => r.error)
-          ? 'Исправьте файл и проверьте снова'
-          : button('import', 'Создать закрытые карточки'))
+    submit('csv', async (d, k, el) => {
+      $('#preview').textContent = ''
+      const { table } = await import('/table.js')
+      const records = await table(d.file)
+      const files = new Map()
+      for (const f of el.elements.photos.files) {
+        if (files.has(f.name)) throw Error('Повтор имени фото ' + f.name)
+        files.set(f.name, f)
+      }
+      const seen = new Set(),
+        problems = []
+      const batches = []
+      for (let i = 0; i < records.length; i += 5) {
+        const batch = records.slice(i, i + 5)
+        const result = await request('/import', { records: batch, confirm: false })
+        batches.push({ records: batch, key: crypto.randomUUID() })
+        result.rows.forEach((v, j) => {
+          const r = batch[j]
+          const ids = [
+            '@' + r.handle,
+            r.email,
+            ...(r.platform ? [r.platform + ':' + (r.nickname || r.handle)] : []),
+          ].map((x) => x.toLowerCase().replace(':@', ':').replace(/^@@/, '@'))
+          const error =
+            v.error ||
+            (r.photo && !files.has(r.photo)
+              ? 'Нет файла ' + r.photo
+              : ids.some((id) => seen.has(id))
+                ? 'Повтор в таблице'
+                : '')
+          ids.forEach((id) => seen.add(id))
+          if (error) problems.push(i + j + 2 + ' · ' + error)
+        })
+      }
+      $('#preview').innerHTML = problems.length
+        ? problems.map((p) => '<p>' + esc(p) + '</p>').join('')
+        : '<strong>Проверено ' +
+          records.length +
+          '</strong>' +
+          records
+            .map(
+              (r) =>
+                '<p>' +
+                esc(
+                  [r.name, r.city, r.platform, r.followers, r.price ? r.price + ' ₽' : '', r.photo]
+                    .filter(Boolean)
+                    .join(' · '),
+                ) +
+                '</p>',
+            )
+            .join('') +
+          button('import', 'Создать закрытые карточки') +
+          '<p id="processed"></p>'
       action('import', async () => {
-        await request('/import', { csv, confirm: true })
+        while (batches.length) {
+          const batch = batches[0]
+          for (const row of batch.records)
+            if (row.photo && !row.photo_id) row.photo_id = await upload(files.get(row.photo))
+          await request('/import', { records: batch.records, confirm: true }, batch.key)
+          batches.shift()
+          $('#processed').textContent =
+            'Создано ' +
+            (records.length - batches.reduce((n, b) => n + b.records.length, 0)) +
+            ' из ' +
+            records.length
+        }
         go('people')
       })
     })
@@ -635,14 +692,14 @@ async function roster(tab, key, leadId) {
       '<h1>Импорт авторов</h1>' +
       form(
         'csv',
-        '<small>До 15 строк без кавычек, через запятую. Заголовок name,handle,email,city,region,category</small><input type="file" name="file" accept=".csv" required>',
+        '<p>До 100 авторов. В столбце photo укажите имя файла портрета. Карточки сохраняются партиями по 5.</p><a href="/template.csv" download>Скачать шаблон CSV</a><label>Excel или CSV<input type="file" name="file" accept=".xlsx,.csv" required></label><label>Портреты<input type="file" name="photos" multiple accept="image/jpeg,image/webp,image/png"></label>',
         'Проверить',
       ) +
-      '<section id="preview" class="biz-card"></section>'
+      '<section id="preview"></section>'
     )
   }
   if (tab === 'people' || tab === 'authors') {
-    const rows = await request('/people')
+    const rows = await request(me?.registered ? '/people' : '/public')
     const manage = tab === 'people'
     const renderList = (q = '') =>
       rows
@@ -683,7 +740,7 @@ async function roster(tab, key, leadId) {
       (manage && can('roster')
         ? '<div class="biz-actions">' +
           link('person/new', 'Добавить блогера', false) +
-          link('import', 'Импорт CSV') +
+          link('import', 'Импорт Excel и CSV') +
           '</div>'
         : '') +
       (manage && can('respond') && !rows.some((p) => p.own)
@@ -1431,6 +1488,7 @@ function nav(tab) {
   action('menu', () =>
     sheet(
       '<h2>Действия</h2>' +
+        link('demo', 'Демонстрация vbloge') +
         link('campaigns', 'Кампании') +
         (can('advertise') ? link('basket', 'Корзина') + link('campaign/new', 'Открыть набор') : '') +
         (can('respond') ? link('people', 'Мой профиль блогера') : '') +
@@ -1444,8 +1502,18 @@ function nav(tab) {
   )
 }
 async function page(tab, key, extra) {
+  if (tab === 'demo')
+    return (
+      box(
+        'Демонстрация vbloge',
+        '<p>Кампании, компании, блогеры и сделки на примерах. Все изменения остаются в браузере.</p><a class="btn" href="https://vbloge-premium-2026-preview.gernika7.chatgpt.site/" target="_blank" rel="noopener noreferrer">Открыть демоверсию</a>',
+      ) + link('home', 'Вернуться в кабинет')
+    )
+  if (!me && independent() && (tab === 'lead' || tab === 'join'))
+    return box('Войдите для отправки заявки', accountLinks())
   if (tab === 'lead' || tab === 'join') return leadPage(tab === 'join')
   if (tab === 'u' && (!me || me.registered)) return roster(tab, key)
+  if (!me && independent()) return roster('authors')
   if (!me)
     return (
       '<section class="biz-lead"><h1>Реклама у блогеров</h1><p>Выбирайте авторов и договаривайтесь о размещениях напрямую.</p>' +
@@ -1493,6 +1561,7 @@ async function page(tab, key, extra) {
         'Кабинеты',
         esc(me.email) +
           (can('crm') ? link('home', 'Кабинет владельца') : '') +
+          link('demo', 'Демонстрация vbloge') +
           registration() +
           (can('respond') ? link('people', 'Профиль блогера') : '') +
           (can('advertise') ? link('authors', 'Подбор авторов') + link('basket', 'Корзина') : '') +
@@ -1581,7 +1650,7 @@ async function render() {
     nav(tab)
     const html = await page(tab, key, extra)
     if (n !== pageNo) return
-    $('#view').innerHTML = html
+    $('#view').innerHTML = independent() ? html.replaceAll('Почта аккаунта ChatGPT', 'Почта аккаунта') : html
     tasks.mountChat?.()
     window.scrollTo(0, 0)
     $('.business').scrollTop = 0

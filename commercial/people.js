@@ -64,24 +64,94 @@ async function create({ db, u, audit, at, notify, owner }, d, self, leadId) {
 async function preview(ctx) {
   const { db, b, u } = ctx
   check(u.owner)
-  const [head, ...lines] = str(b.csv, 32000)
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
+  const [head, ...lines] = b.records
+    ? ['name,handle,email,city,region,category', ...list(b.records, 100)]
+    : str(b.csv, 32000)
+        .replace(/^\uFEFF/, '')
+        .split(/\r?\n/)
   const columns = 'name,handle,email,city,region,category'
   check(
-    head === columns && lines.length > 0 && lines.length <= 15,
+    head === columns && lines.length > 0 && lines.length <= 100,
     422,
-    'Нужен заголовок ' + columns + ' и до 15 строк',
+    'Нужен заголовок ' + columns + ' и до 100 строк',
   )
   const seen = new Set(),
     rows = [],
     records = []
   for (const [i, line] of lines.entries()) {
-    const parts = line.split(',').map((t) => t.trim())
+    const parts =
+      typeof line === 'string'
+        ? line.split(',').map((t) => t.trim())
+        : columns.split(',').map((k) => line?.[k])
     const row = { line: i + 2, name: parts[0] }
     try {
-      check(parts.length === 6 && !line.includes('"'), 422, 'Нужны шесть простых полей без кавычек')
+      check(
+        parts.length === 6 && (typeof line !== 'string' || !line.includes('"')),
+        422,
+        'Нужны шесть простых полей без кавычек',
+      )
       const record = Object.fromEntries(columns.split(',').map((k, j) => [k, parts[j]]))
+      if (b.records) {
+        const number = (k) => {
+          check(line[k], 422, 'Нет поля ' + k)
+          return Number(String(line[k]).replace(',', '.'))
+        }
+        if (line.photo_id) record.photo_id = line.photo_id
+        if (line.platform) {
+          const platform = slug(line.platform),
+            handle = slug(line.nickname || record.handle)
+          check(ctx.platforms.includes(platform), 422, 'Недоступная площадка')
+          const social = platform + ':' + handle
+          check(
+            !seen.has(social) &&
+              !(await db.one(
+                'SELECT profile_id FROM accounts WHERE platform=? AND handle=?',
+                platform,
+                handle,
+              )),
+            409,
+            'Повтор аккаунта',
+          )
+          seen.add(social)
+          record.accounts = [
+            {
+              platform,
+              handle,
+              followers: number('followers'),
+              reach: number('reach'),
+              views: number('views'),
+              likes: number('likes'),
+              comments: number('comments'),
+              er: number('er'),
+              source: line.source,
+              measured_on: line.measured_on,
+            },
+          ]
+          if (line.price || line.format) {
+            check(/^\d+([.,]\d{1,2})?$/.test(line.price), 422, 'Проверьте цену в рублях')
+            record.prices = priceList([
+              { platform, format: line.format, price: Math.round(number('price') * 100) },
+            ])
+          }
+        } else
+          check(
+            ![
+              'price',
+              'format',
+              'followers',
+              'nickname',
+              'reach',
+              'views',
+              'likes',
+              'comments',
+              'er',
+              'source',
+              'measured_on',
+            ].some((k) => line[k]),
+            422,
+            'Укажите площадку',
+          )
+      }
       const { handle } = profile(record),
         hash = await digest(address(record.email))
       check(
@@ -102,6 +172,7 @@ async function preview(ctx) {
   }
   if (b.confirm === true) {
     check(rows.length === records.length, 409, 'Исправьте ошибки')
+    check(records.length <= 12, 422, 'Подтверждайте по 12 строк')
     for (const record of records) await create(ctx, record, false)
   }
   return { rows, imported: b.confirm ? records.length : 0 }
@@ -110,6 +181,10 @@ export async function people(ctx) {
   const { path, key, op, db, at, u, owner, audit, notify, write, b, origin } = ctx
   if (path === 'public') {
     check(!write, 405)
+    if (!key)
+      return (await db.all("SELECT * FROM profiles WHERE state='published' ORDER BY name LIMIT 400")).map(
+        (p) => visible(p),
+      )
     const p = await db.one("SELECT * FROM profiles WHERE handle=? AND state='published'", slug(key))
     check(p, 404, 'Профиль закрыт')
     const reviews = await db.all(
