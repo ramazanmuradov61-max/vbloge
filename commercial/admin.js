@@ -13,7 +13,7 @@ export async function admin({ u, db, key, op, write, b, audit, at }) {
         await db.all(`SELECT c.title,c.state,c.budget,c.slots,c.deadline,m.name,count(d.id) AS filled,
        coalesce(sum(d.amount),0) AS used FROM campaigns c JOIN members m ON c.buyer_id=m.id
        LEFT JOIN deals d ON c.id=d.campaign_id GROUP BY c.id ORDER BY c.created_at DESC`),
-      deals: await db.all(`SELECT c.title,p.name AS author,m.name AS buyer,d.state,d.amount,d.due FROM deals d
+      deals: await db.all(`SELECT d.id,c.title,p.name AS author,m.name AS buyer,d.state,d.amount,d.due FROM deals d
        JOIN campaigns c ON c.id=d.campaign_id JOIN members m ON c.buyer_id=m.id
        JOIN profiles p ON d.profile_id=p.id ORDER BY d.due,d.created_at`),
     }

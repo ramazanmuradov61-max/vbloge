@@ -195,8 +195,26 @@ const states = {
 }
 const can = (p) => me?.permissions.includes(p)
 const clientDate = (value) => (value ? new Date(value).toLocaleString('ru-RU') : '')
-async function oversight() {
+async function oversight(key) {
   const data = await request('/admin')
+  if (key) {
+    const deal = data.deals.find((item) => item.id === key)
+    return (
+      link('calendar', 'К календарю') +
+      (deal
+        ? box(
+            deal.title,
+            metrics({
+              Клиент: deal.buyer,
+              Автор: deal.author,
+              Сумма: money(deal.amount),
+              Статус: status[deal.state],
+              Срок: dayText(deal.due),
+            }),
+          )
+        : box('Сделка недоступна', link('admin', 'Все сделки')))
+    )
+  }
   const users = data.users
     .map((m) => {
       const op = m.reason ? 'resume' : 'suspend'
@@ -300,9 +318,393 @@ async function oversight() {
   )
 }
 
+const manageState = (p) =>
+  p.state === 'archived'
+    ? 'Архив'
+    : p.claimed
+      ? p.shared
+        ? 'Совместное управление'
+        : 'Самостоятельный кабинет'
+      : p.state === 'pending'
+        ? 'Приглашение отправлено'
+        : 'Управляется менеджером'
+const planState = {
+  tentative: 'Предварительная бронь',
+  payment: 'Ожидание оплаты',
+  confirmed: 'Подтверждено',
+  review: 'Требуется согласование',
+  waiting: 'Ожидание публикации',
+  published: 'Опубликовано',
+  cancelled: 'Отменено',
+  blocked: 'Дата закрыта',
+}
+const nowDay = () => new Date(Date.now() + 10800000).toISOString().slice(0, 10)
+const shift = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10)
+const late = (e) =>
+  !['completed', 'cancelled', 'published', 'blocked'].includes(e.state) && e.start < Date.now()
+const dayText = (d) =>
+  new Date(d + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+const planNav = () =>
+  '<div class="biz-actions">' +
+  link('calendar', 'Календарь') +
+  link('order', '+ Заказ', false) +
+  link('finance', 'Финансы') +
+  link('analytics', 'Аналитика') +
+  link('admin', 'Сделки и кабинеты') +
+  '</div>'
+const eventRow = (e) =>
+  '<div class="booking ' +
+  (late(e) ? 'late' : e.state) +
+  '">' +
+  row(
+    e.route || 'order/' + e.id,
+    dayText(e.day) + ' · ' + e.clock + ' · ' + e.author,
+    [
+      e.customer,
+      e.campaign,
+      e.format,
+      late(e) ? 'Просрочено' : planState[e.state] || status[e.state],
+      e.amount ? money(e.amount) : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  ) +
+  '</div>'
+const logbook = (d) =>
+  [
+    ...d.events,
+    ...d.deals.map((o) => ({
+      ...o,
+      route: can('crm') ? 'admin/' + o.id : 'offer/' + o.id,
+      start: Date.parse(o.due + 'T23:59:59+03:00'),
+      day: o.due,
+      clock: 'Срок',
+      campaign: o.title,
+      customer: o.buyer,
+    })),
+  ].sort((a, b) => (a.day + a.clock).localeCompare(b.day + b.clock))
+function quickDay(d) {
+  const date = nowDay(),
+    all = logbook(d).filter((e) => !['cancelled', 'blocked', 'completed'].includes(e.state))
+  const rows = (label, a) =>
+    a.length
+      ? '<details><summary>' +
+        label +
+        ' · ' +
+        a.length +
+        '</summary>' +
+        a.map(eventRow).join('') +
+        '</details>'
+      : ''
+  return (
+    planNav() +
+    box(
+      'План размещений',
+      rows(
+        'Сегодня',
+        all.filter((e) => e.day === date),
+      ) +
+        rows(
+          'Завтра',
+          all.filter((e) => e.day === shift(date, 1)),
+        ) +
+        rows(
+          'Напомнить о материале',
+          all.filter(
+            (e) => e.day <= shift(date, 2) && ['confirmed', 'preparing', 'revision'].includes(e.state),
+          ),
+        ) +
+        rows(
+          'Проверить публикацию',
+          all.filter((e) => ['waiting', 'approved'].includes(e.state)),
+        ) +
+        rows('Просрочено', all.filter(late)) +
+        rows(
+          'Ожидаем оплату',
+          all.filter((e) => e.paid < e.amount && e.day >= date),
+        ) +
+        rows(
+          'Задолженности',
+          all.filter((e) => e.paid < e.amount && e.day < date),
+        ) || '<p>На ближайшие дни задач нет</p>',
+    )
+  )
+}
+let calendarFilters = {}
+function planner(tab, key, extra, d) {
+  const admin = can('crm'),
+    publications = d.events.filter((e) => !['cancelled', 'blocked'].includes(e.state))
+  const byName = (items, label) => Object.fromEntries(items.map((p) => [p.id, label(p)]))
+  const authors = byName(d.publishers, (p) => p.name + ' · @' + p.handle),
+    customers = byName(d.clients, (c) => c.company)
+  if (tab === 'order') {
+    const e = d.events.find((v) => v.id === key)
+    if (key && key !== 'new' && !e) return box('Запись недоступна', link('calendar', 'Календарь'))
+    if (e?.state === 'cancelled' && !e.client_id) return box('Дата открыта', link('calendar', 'К календарю'))
+    if (!admin)
+      return e
+        ? box(
+            e.campaign,
+            metrics({
+              Дата: dayText(e.day),
+              Время: e.clock,
+              Стоимость: money(e.amount),
+              Формат: e.format,
+              Этап: planState[e.state],
+            }) +
+              '<p>' +
+              esc(e.brief) +
+              '</p>' +
+              link('calendar', 'Календарь'),
+          )
+        : link('calendar', 'Календарь')
+    const block = e?.state === 'blocked' || (route().startsWith('order/new/') && route().endsWith('/block'))
+    if (!d.publishers.length) return box('Добавьте автора', link('person/new', 'Добавить блогера'))
+    if (!block && !d.clients.length) return box('Добавьте клиента', link('client/new', 'Добавить клиента'))
+    const selected = e?.profile_id || calendarFilters.profile_id
+    submit('booking', async (f, k) => {
+      const amount = block ? 0 : rub(f.amount)
+      const paid = block || f.payment === 'no' ? 0 : f.payment === 'yes' ? amount : rub(f.partial || '0')
+      if (f.payment === 'part' && !(paid > 0 && paid < amount)) throw Error('Укажите сумму частичной оплаты')
+      const data = {
+        ...f,
+        profile_id: e?.profile_id || f.profile_id,
+        state: block ? 'blocked' : f.state,
+        amount,
+        paid,
+        minutes: Number(f.minutes || 60),
+        version: e?.version,
+        count: Number(f.count || 1),
+        interval: Number(f.interval || 1),
+      }
+      await request('/schedule' + (e ? '/' + e.id : ''), data, k)
+      calendarFilters = {}
+      go('calendar/' + f.day + '/day')
+    })
+    if (e && block)
+      action('unblock', async () => {
+        await request('/schedule/' + e.id, { ...e, state: 'cancelled', clock: '00:00' }, crypto.randomUUID())
+        go('calendar/' + e.day + '/day')
+      })
+    return (
+      '<h1>' +
+      (block ? 'Закрытые даты' : e ? 'Размещение' : 'Новый заказ') +
+      '</h1>' +
+      link('calendar', 'К календарю') +
+      form(
+        'booking',
+        (e ? '<strong>' + esc(e.author) + '</strong>' : select('profile_id', 'Блогер', authors, selected)) +
+          field(
+            'day',
+            'Дата · Москва',
+            e?.day || (/^\d{4}-\d{2}-\d{2}$/.test(extra) ? extra : nowDay()),
+            'date',
+          ) +
+          (block
+            ? ''
+            : field('clock', 'Время', e?.clock || '12:00', 'time') +
+              field('minutes', 'Длительность, мин', e?.minutes || 60, 'number') +
+              select('client_id', 'Клиент', customers, e?.client_id || calendarFilters.client_id) +
+              field('campaign', 'Кампания', e?.campaign, 'text', false) +
+              field('format', 'Формат', e?.format) +
+              field('amount', 'Стоимость, ₽', e ? e.amount / 100 : '') +
+              select(
+                'payment',
+                'Оплата',
+                { no: 'Ожидается', part: 'Частичная', yes: 'Оплачено' },
+                !e?.paid ? 'no' : e.paid === e.amount ? 'yes' : 'part',
+              ) +
+              field('partial', 'При частичной оплате, ₽', e ? e.paid / 100 : '', 'text', false) +
+              select(
+                'state',
+                'Этап',
+                Object.fromEntries(Object.entries(planState).filter(([s]) => s !== 'blocked')),
+                e?.state || 'confirmed',
+              ) +
+              field('brief', 'ТЗ для автора', e?.brief, 'area', false) +
+              field('note', 'Служебный комментарий', e?.note, 'area', false)) +
+          (e
+            ? ''
+            : field('count', 'Сколько раз, включая первую дату (1–10)', 1, 'number') +
+              select(
+                'interval',
+                'Интервал',
+                { 1: 'Каждый день', 7: 'Каждую неделю', 14: 'Две недели' },
+                block ? '1' : '7',
+              )),
+        e ? 'Сохранить' : block ? 'Закрыть даты' : 'Сохранить заказ',
+      ) +
+      (e && block ? button('unblock', 'Открыть дату') : '')
+    )
+  }
+  if (tab === 'finance' || tab === 'analytics') {
+    const total = (k) => publications.reduce((s, e) => s + e[k], 0)
+    const debt = publications.filter((e) => e.paid < e.amount)
+    return (
+      '<h1>' +
+      (tab === 'finance' ? 'Финансы' : 'Аналитика') +
+      '</h1>' +
+      planNav() +
+      box(
+        'Ручные заказы · весь период',
+        metrics({
+          Заказов: publications.length,
+          Опубликовано: publications.filter((e) => e.state === 'published').length,
+          Стоимость: money(total('amount')),
+          Оплачено: money(total('paid')),
+          Остаток: money(total('amount') - total('paid')),
+          Просрочено: publications.filter(late).length,
+        }) + '<small>Ручной учёт. Переводы не выполняются.</small>',
+      ) +
+      (tab === 'finance'
+        ? box(
+            'К оплате',
+            debt.map((e) => eventRow({ ...e, amount: e.amount - e.paid })).join('') || 'Долгов нет',
+          )
+        : box(
+            'Размещения по авторам',
+            d.publishers
+              .map((p) => [p, publications.filter((e) => e.profile_id === p.id)])
+              .filter((x) => x[1].length)
+              .sort((a, b) => b[1].length - a[1].length)
+              .map(([p, a]) =>
+                row('person/' + p.id, p.name, a.length + ' · ' + money(a.reduce((s, e) => s + e.amount, 0))),
+              )
+              .join('') || 'Нет заказов',
+          ))
+    )
+  }
+  const day = /^\d{4}-\d\d-\d\d$/.test(key) && Number.isFinite(Date.parse(key)) ? key : nowDay()
+  const mode = ['week', 'day', 'month', 'list'].includes(extra) ? extra : 'month'
+  const all = logbook(d)
+  const nav = (date, m = mode) => 'calendar/' + date + '/' + m
+  const start =
+    mode === 'week'
+      ? shift(day, -((new Date(day).getUTCDay() + 6) % 7))
+      : mode === 'month'
+        ? day.slice(0, 7) + '-01'
+        : day
+  const days =
+    mode === 'month'
+      ? new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).getUTCDate()
+      : mode === 'week'
+        ? 7
+        : 1
+  const filter = (k, label, options) =>
+    select(k, label, { all: 'Все', ...options }, calendarFilters[k] || 'all')
+  const listOptions = (k) => Object.fromEntries(all.filter((e) => e[k]).map((e) => [e[k], e[k]]))
+  submit('filterPlan', async (f) => {
+    calendarFilters = f
+    render()
+  })
+  action('resetPlan', () => {
+    calendarFilters = {}
+    render()
+  })
+  const filtered = all.filter((e) =>
+    Object.entries(calendarFilters).every(
+      ([k, v]) => v === 'all' || (k === 'state' && v === 'late' ? late(e) : e[k] === v),
+    ),
+  )
+  const dates = Array.from({ length: days }, (_, i) => shift(start, i))
+  const visible = mode === 'list' ? filtered : filtered.filter((e) => dates.includes(e.day))
+  submit('prefs', async (f, k) => {
+    await request(
+      '/schedule/prefs',
+      { hours: [48, 24, 3, 1, 0].filter((h) => f['h' + h]), morning: !!f.morning },
+      k,
+    )
+    feedback('Напоминания сохранены')
+  })
+  const grid =
+    mode === 'month' || mode === 'week'
+      ? '<div class="plan-grid">' +
+        ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((n) => '<small>' + n + '</small>').join('') +
+        '<i></i>'.repeat((new Date(start).getUTCDay() + 6) % 7) +
+        dates
+          .map((dt) => {
+            const entries = visible.filter((e) => e.day === dt && e.state !== 'cancelled')
+            const tone = entries.some(late) ? 'late' : entries[0]?.state || 'empty'
+            return (
+              '<a href="#' +
+              nav(dt, 'day') +
+              '" class="' +
+              esc(tone) +
+              ' ' +
+              (dt === day ? 'chosen' : '') +
+              '">' +
+              Number(dt.slice(-2)) +
+              '<small>' +
+              (entries.length || '·') +
+              '</small></a>'
+            )
+          })
+          .join('') +
+        '</div>'
+      : ''
+  return (
+    '<h1>Календарь</h1><div class="biz-actions">' +
+    Object.entries({ day: 'День', week: 'Неделя', month: 'Месяц', list: 'Список' })
+      .map(([k, v]) => link(nav(day, k), v, k !== mode))
+      .join('') +
+    '</div>' +
+    (mode === 'list'
+      ? ''
+      : '<div class="biz-actions">' +
+        link(nav(shift(start, -1)), 'Назад') +
+        link(nav(nowDay()), 'Сегодня') +
+        link(nav(shift(start, days)), 'Далее') +
+        '</div>' +
+        box(
+          dayText(day) + ' · ' + day.slice(0, 4),
+          grid ||
+            (!visible.length
+              ? all.some((e) => e.day === day && e.state !== 'cancelled')
+                ? 'Нет совпадений'
+                : 'Свободно'
+              : 'Размещений · ' + visible.length),
+        )) +
+    (admin
+      ? '<div class="biz-actions">' +
+        link('order/new/' + day, '+ Заказ', false) +
+        link('order/new/' + day + '/block', 'Закрыть даты') +
+        '</div>'
+      : '') +
+    '<details><summary>Фильтры' +
+    (Object.values(calendarFilters).some((v) => v !== 'all') ? ' · активны' : '') +
+    '</summary>' +
+    form(
+      'filterPlan',
+      filter('profile_id', 'Блогер', authors) +
+        (admin ? filter('client_id', 'Клиент', customers) : '') +
+        filter('campaign', 'Кампания', listOptions('campaign')) +
+        filter('format', 'Формат', listOptions('format')) +
+        filter('state', 'Статус', {
+          ...Object.fromEntries(d.deals.map((o) => [o.state, status[o.state] || o.state])),
+          ...planState,
+          late: 'Просрочено',
+        }),
+      'Применить',
+    ) +
+    button('resetPlan', 'Сбросить') +
+    '</details>' +
+    '<details><summary>Напоминания</summary>' +
+    form(
+      'prefs',
+      [48, 24, 3, 1, 0]
+        .map((h) => flag('h' + h, h ? 'За ' + h + ' ч' : 'При просрочке', d.hours.includes(h)))
+        .join('') + (admin ? flag('morning', 'Сводка в 09:00 МСК', d.morning) : ''),
+      'Сохранить',
+    ) +
+    '</details>' +
+    box('Расписание · МСК', visible.map(eventRow).join('') || 'Нет размещений')
+  )
+}
+
 async function workspace(tab, key) {
   let d = await request('/crm')
   if (tab === 'home') {
+    const dayData = await request('/schedule')
     const due = d.clients.filter((c) => c.next_contact && Date.parse(c.next_contact) <= Date.now())
     const offers = d.leads
       .map((l) => row('leads', l.company, l.product))
@@ -310,6 +712,7 @@ async function workspace(tab, key) {
       .join('')
     return (
       '<h1>Рабочий день</h1>' +
+      quickDay(dayData) +
       link('demo', 'Демонстрация vbloge') +
       box(
         'Задачи',
@@ -431,6 +834,15 @@ async function workspace(tab, key) {
     '<h1>' +
     esc(c.company || 'Добавить клиента') +
     '</h1>' +
+    (c.id
+      ? box(
+          'Заказы клиента',
+          (await request('/schedule')).events
+            .filter((e) => e.client_id === c.id)
+            .map(eventRow)
+            .join('') || 'Пока нет заказов',
+        )
+      : '') +
     form(
       'client',
       Object.entries({
@@ -586,16 +998,16 @@ function personForm(p, self, leadId) {
   return form(
     'person',
     field('name', 'Имя', p.name) +
-      field('handle', 'Ник для страницы', p.handle) +
-      field('region', 'Регион', p.region) +
-      field('city', 'Город', p.city) +
-      field('category', 'Тематика', p.category) +
+      field('handle', 'Ник для страницы', p.handle, 'text', !!p.id || self) +
+      field('region', 'Регион', p.region, 'text', !!p.id || self) +
+      field('city', 'Город', p.city, 'text', !!p.id || self) +
+      field('category', 'Тематика', p.category, 'text', !!p.id || self) +
       field('description', 'О себе', p.description, 'area', false) +
       field('photo', 'Портрет', '', 'file', false) +
       flag('barter', 'Возможен бартер', p.barter) +
       flag('ugc', 'Создаю контент для брендов', p.ugc) +
       (!p.id && !self
-        ? field('email', 'Почта аккаунта ChatGPT для приглашения', p.email, 'email') +
+        ? field('email', 'Почта для автоматической передачи · необязательно', p.email, 'email', false) +
           field('contacts', 'Контакты', p.contacts, 'text', false) +
           field('notes', 'Заметки для владельца', p.notes, 'area', false)
         : '') +
@@ -692,7 +1104,7 @@ async function roster(tab, key, leadId) {
       '<h1>Импорт авторов</h1>' +
       form(
         'csv',
-        '<p>До 100 авторов. В столбце photo укажите имя файла портрета. Карточки сохраняются партиями по 5.</p><a href="/template.csv" download>Скачать шаблон CSV</a><label>Excel или CSV<input type="file" name="file" accept=".xlsx,.csv" required></label><label>Портреты<input type="file" name="photos" multiple accept="image/jpeg,image/webp,image/png"></label>',
+        '<p>До 100 авторов. Почта необязательна. В столбце photo укажите имя файла портрета. Карточки сохраняются партиями по 5.</p><a href="/template.csv" download>Скачать шаблон CSV</a><label>Excel или CSV<input type="file" name="file" accept=".xlsx,.csv" required></label><label>Портреты<input type="file" name="photos" multiple accept="image/jpeg,image/webp,image/png"></label>',
         'Проверить',
       ) +
       '<section id="preview"></section>'
@@ -701,36 +1113,79 @@ async function roster(tab, key, leadId) {
   if (tab === 'people' || tab === 'authors') {
     const rows = await request(me?.registered ? '/people' : '/public')
     const manage = tab === 'people'
+    const staff = manage && can('roster')
+    let filter = {}
     const renderList = (q = '') =>
       rows
         .filter(
           (p) =>
             (manage ? can('roster') || p.own : p.state === 'published' && !p.own) &&
-            [p.name, p.city, p.region, p.category, p.handle]
+            (!staff ||
+              ((!filter.star || p.starred) &&
+                (!filter.team || filter.team === 'all' || p.team === filter.team) &&
+                (!filter.state || filter.state === 'all' || manageState(p) === filter.state))) &&
+            [p.name, p.city, p.region, p.category, p.handle, p.team]
               .join(' ')
               .toLowerCase()
               .includes(q.toLowerCase()),
         )
-        .map((p) =>
-          row(
-            manage ? 'person/' + p.id : 'u/' + p.handle,
-            p.name,
-            [
-              p.category,
-              p.city,
-              manage
-                ? states[p.state]
-                : p.prices.length
-                  ? 'от ' + money(Math.min(...p.prices.map((r) => r.price)))
-                  : '',
-            ]
-              .filter(Boolean)
-              .join(' · '),
-            p.photo_id,
-          ),
+        .sort((a, b) =>
+          filter.sort === 'city'
+            ? a.city.localeCompare(b.city, 'ru')
+            : filter.sort === 'price'
+              ? (a.prices[0]?.price || Infinity) - (b.prices[0]?.price || Infinity)
+              : a.name.localeCompare(b.name, 'ru'),
+        )
+        .map(
+          (p) =>
+            (staff
+              ? '<div class="select-author"><input aria-label="Выбрать ' +
+                esc(p.name) +
+                '" type="checkbox" value="' +
+                esc(p.id) +
+                '">'
+              : '') +
+            row(
+              manage ? 'person/' + p.id : 'u/' + p.handle,
+              p.name,
+              [
+                p.category,
+                p.city,
+                manage
+                  ? [p.starred ? '★' : '', p.team, manageState(p)].filter(Boolean).join(' · ')
+                  : p.prices.length
+                    ? 'от ' + money(Math.min(...p.prices.map((r) => r.price)))
+                    : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              p.photo_id,
+            ) +
+            (staff ? '</div>' : ''),
         )
         .join('') || '<p>Подходящих авторов пока нет</p>'
+    if (staff) {
+      const ids = () => [...document.querySelectorAll('#matches input:checked')].map((e) => e.value)
+      action('star', async () => {
+        await request('/schedule/group', { ids: ids(), star: true })
+        render()
+      })
+      action('unstar', async () => {
+        await request('/schedule/group', { ids: ids(), star: false })
+        render()
+      })
+      action('group', async () => {
+        await request('/schedule/group', { ids: ids(), team: $('#group-name').value })
+        render()
+      })
+      action('allPeople', () => {
+        const nodes = [...document.querySelectorAll('#matches input')],
+          mark = nodes.some((n) => !n.checked)
+        nodes.slice(0, 100).forEach((n) => (n.checked = mark))
+      })
+    }
     submit('search', async (d) => {
+      filter = d
       $('#matches').innerHTML = renderList(d.q)
     })
     return (
@@ -746,7 +1201,34 @@ async function roster(tab, key, leadId) {
       (manage && can('respond') && !rows.some((p) => p.own)
         ? link('person/self', 'Создать свой профиль', false)
         : '') +
-      form('search', field('q', 'Имя, город или тематика', '', 'search', false), 'Найти') +
+      form(
+        'search',
+        field('q', 'Имя, город или тематика', '', 'search', false) +
+          (staff
+            ? '<details><summary>Фильтры и сортировка</summary>' +
+              select('sort', 'Сначала', { name: 'По имени', city: 'По городу', price: 'По первой цене' }) +
+              select('state', 'Управление', {
+                all: 'Все',
+                ...Object.fromEntries(rows.map((p) => [manageState(p), manageState(p)])),
+              }) +
+              select('team', 'Группа', {
+                all: 'Все',
+                ...Object.fromEntries(rows.filter((p) => p.team).map((p) => [p.team, p.team])),
+              }) +
+              flag('star', 'Только избранные') +
+              '</details>'
+            : ''),
+        'Найти',
+      ) +
+      (staff
+        ? '<details><summary>Действия с выбранными</summary>' +
+          button('allPeople', 'Выбрать до 100 / снять') +
+          button('star', 'В избранное') +
+          button('unstar', 'Убрать из избранного') +
+          '<label>Группа<input id="group-name"></label>' +
+          button('group', 'Назначить группу') +
+          '</details>'
+        : '') +
       '<section class="biz-card" id="matches">' +
       renderList() +
       '</section>'
@@ -819,13 +1301,47 @@ async function roster(tab, key, leadId) {
       })
     })
     action('pause', () => change('pause'))
+    action('archive', () => change('archive'))
+    action('schedule', () => {
+      calendarFilters = { profile_id: p.id }
+      go('calendar')
+    })
+    html += button('schedule', 'Расписание автора')
+    if (p.request) {
+      for (const op of ['approve', 'reject'])
+        action(op, async () => {
+          await request('/people/' + p.id + '/' + op, { version: p.version, applicant: p.request.applicant })
+          render()
+        })
+      html += box(
+        'Передача профиля',
+        '<p>Сверьте почту с автором через знакомый контакт. Управление получит ' +
+          esc(p.request.email) +
+          '</p>' +
+          button('approve', 'Контакт проверен · передать') +
+          button('reject', 'Отклонить'),
+      )
+    }
+    if (p.own && p.state !== 'archived') {
+      action('sharing', async () => {
+        await request('/people/' + p.id + '/sharing', { version: p.version, enabled: !p.shared })
+        render()
+      })
+      html += button(
+        'sharing',
+        p.shared ? 'Отключить совместное управление' : 'Разрешить менеджеру менять профиль, прайс и даты',
+      )
+    }
+    if (!p.claimed && can('roster') && p.state !== 'archived')
+      html += '<details><summary>Архив</summary>' + button('archive', 'Перенести в архив') + '</details>'
+
     submit('publish', (_, k) => change('publish', null, k))
     html += box(
-      states[p.state],
+      manageState(p) + ' · ' + states[p.state],
       (p.notes ? '<p>' + esc(p.notes) + '</p>' : '') +
         (p.contacts ? '<p>' + esc(p.contacts) + '</p>' : '') +
         (!p.claimed && can('roster') && p.state !== 'archived'
-          ? button('invite', p.state === 'pending' ? 'Выпустить новую ссылку' : 'Создать приглашение')
+          ? button('invite', p.state === 'pending' ? 'Выпустить новую ссылку' : 'Пригласить блогера')
           : '') +
         (p.state === 'published'
           ? link('u/' + p.handle, 'Открыть страницу') + button('pause', 'Снять с публикации')
@@ -1421,6 +1937,15 @@ function eventName(event) {
     {
       'account.suspend': 'Доступ приостановлен',
       'account.resume': 'Доступ восстановлен',
+      'booking.new': 'Новое размещение',
+      'booking.changed': 'Размещение изменено',
+      'profile.request': 'Подтвердите владельца профиля',
+      'booking.48': 'Размещение через 48 ч',
+      'booking.24': 'Размещение через 24 ч',
+      'booking.3': 'Размещение через 3 ч',
+      'booking.1': 'Размещение через час',
+      'booking.0': 'Срок размещения прошёл',
+      morning: 'План на сегодня',
       'lead.new': 'Новая заявка',
       'profile.invite': 'Создано приглашение',
       'profile.claimed': 'Автор получил профиль',
@@ -1489,6 +2014,8 @@ function nav(tab) {
     sheet(
       '<h2>Действия</h2>' +
         link('demo', 'Демонстрация vbloge') +
+        link('calendar', 'Календарь') +
+        (can('crm') ? link('order', 'Новый заказ') : '') +
         link('campaigns', 'Кампании') +
         (can('advertise') ? link('basket', 'Корзина') + link('campaign/new', 'Открыть набор') : '') +
         (can('respond') ? link('people', 'Мой профиль блогера') : '') +
@@ -1513,6 +2040,11 @@ async function page(tab, key, extra) {
     return box('Войдите для отправки заявки', accountLinks())
   if (tab === 'lead' || tab === 'join') return leadPage(tab === 'join')
   if (tab === 'u' && (!me || me.registered)) return roster(tab, key)
+  if (!me && independent() && tab === 'claim' && claim)
+    return box(
+      'Вас пригласили в vbloge',
+      '<a class="btn" href="/account#invite=' + claim + '">Войти или зарегистрироваться</a>',
+    )
   if (!me && independent()) return roster('authors')
   if (!me)
     return (
@@ -1540,6 +2072,13 @@ async function page(tab, key, extra) {
     submit('claim', async () => {
       const p = await request('/claim', { token: claim, ownership: true })
       claim = ''
+      if (p.pending) {
+        $('#view').innerHTML = box(
+          'Запрос отправлен',
+          'Ожидайте подтверждения менеджера.' + link('home', 'На главную'),
+        )
+        return
+      }
       go('person/' + p.id)
     })
     return box(
@@ -1552,6 +2091,20 @@ async function page(tab, key, extra) {
         ),
     )
   }
+  if (tab === 'calendar' || tab === 'order' || (can('crm') && ['finance', 'analytics'].includes(tab)))
+    return planner(tab, key, extra, await request('/schedule'))
+  if (tab === 'settings' && document.querySelector('meta[name=telegram]')) {
+    action('disconnectBot', async () => {
+      const r = await fetch('/telegram/disconnect', { method: 'POST' })
+      if (!r.ok) throw Error('Не удалось отключить Telegram')
+      feedback('Telegram отключён')
+    })
+    action('connectBot', async () => {
+      const r = await fetch('/telegram/link', { method: 'POST' })
+      if (!r.ok) throw Error('Не удалось создать ссылку')
+      location.assign((await r.json()).url)
+    })
+  }
   if (tab === 'settings')
     return (
       '<h1>' +
@@ -1561,6 +2114,10 @@ async function page(tab, key, extra) {
         'Кабинеты',
         esc(me.email) +
           (can('crm') ? link('home', 'Кабинет владельца') : '') +
+          (document.querySelector('meta[name=telegram]')
+            ? button('connectBot', can('crm') ? 'Уведомления в Telegram' : 'Вход и уведомления в Telegram') +
+              button('disconnectBot', 'Отключить Telegram')
+            : '') +
           link('demo', 'Демонстрация vbloge') +
           registration() +
           (can('respond') ? link('people', 'Профиль блогера') : '') +
@@ -1579,23 +2136,32 @@ async function page(tab, key, extra) {
           action('alert' + a.id, async () => {
             await request('/read', { id: a.id })
             go(
-              a.event.startsWith('profile.')
-                ? 'person/' + a.subject
-                : a.event.startsWith('lead.')
-                  ? 'leads'
-                  : 'offer/' + a.subject,
+              a.event === 'morning'
+                ? 'home'
+                : a.event.startsWith('deadline.')
+                  ? (can('crm') ? 'admin/' : 'offer/') + a.subject
+                  : a.event.startsWith('booking.')
+                    ? 'order/' + a.subject
+                    : a.event.startsWith('profile.')
+                      ? 'person/' + a.subject
+                      : a.event.startsWith('lead.')
+                        ? 'leads'
+                        : 'offer/' + a.subject,
             )
           })
           return button(
             'alert' + a.id,
-            (a.read_at ? '' : '● ') + eventName(a.event) + ' · ' + clientDate(a.created_at),
+            (a.read_at ? '' : '● ') +
+              (a.event === 'morning' ? a.subject : eventName(a.event.replace(/^deadline\./, 'booking.'))) +
+              ' · ' +
+              clientDate(a.created_at),
           )
         })
         .join('') || 'Пока ничего нового',
     )
   }
   if (['people', 'person', 'authors', 'import'].includes(tab)) return roster(tab, key, extra)
-  if (can('crm') && tab === 'admin') return oversight()
+  if (can('crm') && tab === 'admin') return oversight(key)
   if (can('crm') && ['home', 'client', 'clients', 'leads'].includes(tab)) return workspace(tab, key)
   if (['campaign', 'campaigns', 'offers', 'offer', 'basket'].includes(tab)) return marketView(tab, key)
   const offers = await request('/offers')
@@ -1604,7 +2170,11 @@ async function page(tab, key, extra) {
     esc(me.name) +
     '</h1>' +
     (can('advertise') ? link('authors', 'Выбрать блогеров', false) + link('basket', 'Моя корзина') : '') +
-    (can('respond') ? link('campaigns', 'Найти рекламу', false) + link('people', 'Профиль и прайс') : '') +
+    (can('respond')
+      ? link('calendar', 'Мой календарь') +
+        link('campaigns', 'Найти рекламу', false) +
+        link('people', 'Профиль и прайс')
+      : '') +
     '</section>' +
     box(
       'Предложения и сделки',

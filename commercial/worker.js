@@ -1,3 +1,4 @@
+import { schedule } from './schedule.js'
 import { admin } from './admin.js'
 import { imageType } from './media.js'
 import { storage, bucket, digest } from './storage.js'
@@ -220,7 +221,8 @@ async function handle(req, env) {
   if (write && u?.id) db.guard('NOT EXISTS(SELECT 1 FROM suspensions WHERE member_id=?)', u.id)
   const options = { ...ctx, b, platforms }
   let result
-  if (path === 'admin') result = await admin(options)
+  if (path === 'schedule') result = await schedule(options)
+  else if (path === 'admin') result = await admin(options)
   else if (['public', 'people', 'claim', 'import'].includes(path)) result = await people(options)
   else if (['crm', 'leads', 'clients', 'notifications', 'read'].includes(path)) result = await crm(options)
   else result = await market(options)

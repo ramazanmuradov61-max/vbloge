@@ -1,4 +1,5 @@
 import { application, open } from './server.js'
+import { bot } from './bot.js'
 import { backup } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
@@ -7,11 +8,18 @@ import { authorData } from '../test/fixture.js'
 const original = open(':memory:'),
   origin = 'https://local.invalid'
 const inbox = new Map()
+let otp
+const secret = 'Z'.repeat(32)
+const telegram = bot(original, { enabled: true, token: 'invalid', name: 'testbot', secret }, async (_, r) => {
+  otp = JSON.parse(r.body).text.split('\n').at(-1)
+  return Response.json({ ok: true })
+})
 const app = application(
   original,
   origin,
   async (address, url) => inbox.set(address, url.split('#')[1]),
   'owner@example.invalid',
+  telegram,
 )
 const email = 'owner@example.invalid',
   password = 'test-' + randomUUID()
@@ -83,6 +91,19 @@ const author = 'author@example.invalid'
 await call('/account', { action: 'signup', email: author })
 const a = await call('/account', { action: 'confirm', token: inbox.get(author), password })
 await call('/api/register', { name: 'Автор', role: 'blogger' }, a)
+const { url } = await call('/telegram/link', {}, a)
+const update = {
+  message: { from: { id: 123 }, chat: { id: 123, type: 'private' }, text: '/start ' + url.split('=')[1] },
+}
+assert(telegram.webhook(secret, update))
+update.message.text = '/login'
+assert(await telegram.webhook(secret, update))
+const login = { action: 'telegram', email: author, password: otp }
+const via = await call('/account', login)
+await call('/account', login, '', 401)
+await call('/api/admin', null, via, 403)
+await call('/telegram/disconnect', {}, via)
+assert(!telegram.webhook(secret, update))
 const p = await call('/api/people', { ...authorData('author'), self: true }, a)
 await call('/api/people/' + p.id + '/change', { action: 'publish', version: 1, authorized: true }, a)
 const pub = await call('/api/public')
@@ -97,6 +118,25 @@ await call(
 )
 const [offer] = await call('/api/offers', null, a)
 await call('/api/offers/' + offer.id + '/accept', { version: 1 }, a)
+const client = await call(
+  '/api/clients',
+  { name: 'Клиент', company: 'Кофейня', city: 'Дербент', contact: 'Контакт', budget: 0, stage: 'new' },
+  session,
+)
+await call(
+  '/api/schedule',
+  {
+    profile_id: p.id,
+    client_id: client.id,
+    day: '2030-05-01',
+    clock: '12:00',
+    state: 'confirmed',
+    format: 'Видео',
+    paid: 0,
+    amount: 1500000,
+  },
+  session,
+)
 const dir = mkdtempSync('../restore-')
 try {
   await backup(original, dir + '/copy.db')

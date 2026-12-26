@@ -349,3 +349,35 @@ test('owner bootstrap, private overview, suspension and access recovery', async 
   await publish(a, p.id)
   assert.equal((await b('/public/author')).id, p.id)
 })
+test('Manager calendar rejects duplicate bookings, including repeated dates', async (t) => {
+  const x = await setup(t)
+  const o = x.client('owner')
+  await register(o)
+  const p = await o('/people', { name: 'Зарема' })
+  const c = await o('/clients', {
+    name: 'Али',
+    company: 'Кофейня',
+    city: 'Дербент',
+    contact: 'Контакт',
+    budget: 0,
+    stage: 'new',
+  })
+  const slot = {
+    day: '2030-05-01',
+    clock: '13:00',
+    state: 'confirmed',
+    amount: 1200000,
+    paid: 500000,
+    format: 'Видео',
+    profile_id: p.id,
+    client_id: c.id,
+    count: 3,
+  }
+  const key = randomUUID()
+  const r = await o('/schedule', slot, key)
+  assert.deepEqual(await o('/schedule', slot, key), r)
+  await assert.rejects(o('/schedule', { ...slot, day: '2030-05-08' }), status(409))
+  assert.equal((await o('/schedule')).events.length, 3)
+  await o('/schedule/group', { ids: [p.id], star: true })
+  assert.equal((await o('/people'))[0].starred, 1)
+})

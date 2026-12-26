@@ -123,6 +123,7 @@ export async function inspectViews(getSource) {
       ],
       '/offers': [o],
       '/offers/o': { ...o, buyer: id === 'b' },
+      '/schedule': { events: [], deals: [], publishers: [], clients: [], hours: [] },
       '/admin': {
         users: [
           { id: 'm', name: 'Владелец' },

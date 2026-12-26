@@ -1,6 +1,11 @@
 // Preparation only. No transport, webhook, token or Telegram identity is enabled.
 // Caller must resolve a verified, opted-in recipient in the background worker.
 const messages = new Map([
+  ['morning', 'Готова сводка на сегодня. Откройте рабочий день.'],
+  ['booking.new', 'Новое размещение в календаре.'],
+  ['booking.changed', 'Условия размещения изменились.'],
+  ['booking.0', 'Проверьте публикацию. Время размещения наступило.'],
+  ...[48, 24, 3, 1].map((h) => ['booking.' + h, 'До размещения осталось не более ' + h + ' ч.']),
   ['lead.new', 'Поступила заявка на сопровождение.'],
   ['offer.application', 'Новый отклик на кампанию.'],
   ['offer.invite', 'Новое предложение о размещении.'],
@@ -14,7 +19,7 @@ const messages = new Map([
   ['deal.accepted', 'Работа принята.'],
 ])
 export function telegramNotice(alert, recipient) {
-  const text = messages.get(alert.event)
+  const text = messages.get(alert.event.replace(/^deadline\./, 'booking.'))
   if (!text || !recipient || alert.user_id !== recipient || alert.read_at || !Number.isSafeInteger(alert.id))
     return null
   return { key: 'alert:' + alert.id, text: 'vbloge · ' + text, route: '#notifications' }

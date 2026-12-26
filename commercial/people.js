@@ -35,9 +35,19 @@ function validateImages(db, u, fields, p) {
 const calendar = (v) => [...new Set(list(v, 365).map(date))].sort()
 async function create({ db, u, audit, at, notify, owner }, d, self, leadId) {
   check(self ? u.blogger : u.owner)
-  const fields = profile(d)
   const id = uid()
-  const email_hash = await digest(address(self ? u.email : d.email))
+  const fields = profile(
+    self
+      ? d
+      : {
+          ...d,
+          handle: d.handle || 'creator-' + id.slice(0, 12),
+          city: d.city || '—',
+          region: d.region || '—',
+          category: d.category || '—',
+        },
+  )
+  const email_hash = !self && !d.email ? 'unbound:' + id : await digest(address(self ? u.email : d.email))
   validateImages(db, u, fields)
   db.put('profiles', {
     id,
@@ -153,7 +163,7 @@ async function preview(ctx) {
           )
       }
       const { handle } = profile(record),
-        hash = await digest(address(record.email))
+        hash = record.email ? await digest(address(record.email)) : 'unbound:' + uid()
       check(
         !seen.has('@' + handle) &&
           !seen.has(hash) &&
@@ -182,9 +192,11 @@ export async function people(ctx) {
   if (path === 'public') {
     check(!write, 405)
     if (!key)
-      return (await db.all("SELECT * FROM profiles WHERE state='published' ORDER BY name LIMIT 400")).map(
-        (p) => visible(p),
-      )
+      return (
+        await db.all(
+          "SELECT p.*, (SELECT json_group_array(day) FROM placements WHERE profile_id=p.id AND state<>'cancelled') AS busy FROM profiles p WHERE state='published' ORDER BY name LIMIT 400",
+        )
+      ).map((p) => visible(p))
     const p = await db.one("SELECT * FROM profiles WHERE handle=? AND state='published'", slug(key))
     check(p, 404, 'Профиль закрыт')
     const reviews = await db.all(
@@ -200,19 +212,26 @@ export async function people(ctx) {
     const token = await digest(str(b.token, 90)),
       email = await digest(u.email)
     const p = await db.one(
-      'SELECT p.* FROM profiles p JOIN invites i ON i.profile_id=p.id WHERE i.token=? AND p.email_hash=?',
+      "SELECT p.* FROM profiles p JOIN invites i ON i.profile_id=p.id WHERE i.token=? AND (p.email_hash=? OR p.email_hash LIKE 'unbound:%')",
       token,
       email,
     )
     check(p && p.state === 'pending' && !p.user_id, 409, 'Проверьте ссылку и почту приглашённого аккаунта')
     db.guard(
       `EXISTS(SELECT 1 FROM invites i JOIN profiles p ON i.profile_id=p.id WHERE i.token=? AND i.expires>?
-    AND i.used_at IS NULL AND p.email_hash=? AND p.user_id IS NULL AND p.state='pending')`,
+    AND i.used_at IS NULL AND (p.email_hash=? OR p.email_hash LIKE 'unbound:%') AND p.user_id IS NULL AND p.state='pending')`,
       token,
       Date.now(),
       email,
     )
     db.run('UPDATE invites SET used_at=? WHERE token=?', at, token)
+    if (p.email_hash.startsWith('unbound:')) {
+      check(!u.owner, 403)
+      db.put('claim_requests', { profile_id: p.id, applicant: u.id, email: u.email, created_at: at })
+      notify(p.curator_id, 'profile.request', p.id)
+      audit('profile.request', p.id)
+      return { pending: true }
+    }
     db.run('UPDATE profiles SET user_id=?,claimed_at=?,version=version+1 WHERE id=?', u.id, at, p.id)
     db.run('UPDATE members SET blogger=1 WHERE id=?', u.id)
     audit('profile.claimed', p.id)
@@ -223,22 +242,29 @@ export async function people(ctx) {
   if (!key) {
     if (write) return create(ctx, b, b.self === true, b.lead_id || null)
     const data = await db.all(
-      `SELECT * FROM profiles WHERE user_id=? OR ?=1 OR state='published' ORDER BY user_id=? DESC,name LIMIT 400`,
+      `SELECT p.*, (SELECT json_group_array(day) FROM placements WHERE profile_id=p.id AND state<>'cancelled') AS busy FROM profiles p WHERE user_id=? OR ?=1 OR state='published' ORDER BY user_id=? DESC,name`,
       u.id,
       Number(u.owner),
       u.id,
     )
-    return data.map((p) => ({ ...visible(p), own: p.user_id === u.id }))
+    return data.map((p) => ({
+      ...visible(p),
+      own: p.user_id === u.id,
+      ...(p.user_id === u.id ? { claimed: true, shared: p.shared } : {}),
+      ...(u.owner ? { team: p.team, starred: p.starred, claimed: !!p.user_id, shared: p.shared } : {}),
+    }))
   }
   const p = check(await db.one('SELECT * FROM profiles WHERE id=?', key), 404, 'Автор не найден')
   const own = p.user_id === u.id,
-    editable = own || (u.owner && !p.user_id)
+    editable = own || (u.owner && (!p.user_id || p.shared === 1))
   check(own || u.owner)
   if (!write)
     return {
       ...visible(p, true),
       own,
       claimed: !!p.user_id,
+      shared: p.shared,
+      request: u.owner ? await db.one('SELECT * FROM claim_requests WHERE profile_id=?', key) : null,
       publication: !!p.publication_at,
       rights: editable ? { edit: true, pricing: true, calendar: true } : {},
       ...(u.owner ? { contacts: p.contacts, notes: p.notes } : {}),
@@ -246,7 +272,41 @@ export async function people(ctx) {
   check(p.state !== 'archived', 409, 'Профиль в архиве')
   check(p.version === b.version, 409, 'Обновите карточку')
   db.guard('EXISTS(SELECT 1 FROM profiles WHERE id=? AND version=?)', key, b.version)
+  if (op === 'approve' || op === 'reject') {
+    check(u.owner && !p.user_id)
+    const a = check(
+      await db.one('SELECT * FROM claim_requests WHERE profile_id=? AND applicant=?', key, str(b.applicant)),
+      409,
+    )
+    db.guard(
+      'EXISTS(SELECT 1 FROM claim_requests WHERE profile_id=? AND applicant=? AND created_at=?)',
+      key,
+      a.applicant,
+      a.created_at,
+    )
+    if (op === 'approve') {
+      db.run(
+        'UPDATE profiles SET user_id=?,email_hash=?,claimed_at=?,version=version+1 WHERE id=?',
+        a.applicant,
+        await digest(a.email),
+        at,
+        key,
+      )
+      db.run('UPDATE members SET blogger=1 WHERE id=?', a.applicant)
+      notify(a.applicant, 'profile.claimed', key)
+    } else db.run("UPDATE profiles SET state='draft',version=version+1 WHERE id=?", key)
+    db.run('DELETE FROM claim_requests WHERE profile_id=?', key)
+    audit('profile.' + op, key)
+    return { id: key }
+  }
+  if (op === 'sharing') {
+    check(own && typeof b.enabled === 'boolean')
+    db.run('UPDATE profiles SET shared=?,version=version+1 WHERE id=?', Number(b.enabled), key)
+    audit('profile.sharing', key)
+    return { id: key }
+  }
   if (op === 'invite') {
+    db.run('DELETE FROM claim_requests WHERE profile_id=?', key)
     check(u.owner && !p.user_id && ['pending', 'draft'].includes(p.state))
     const raw = uid() + uid()
     db.run('DELETE FROM invites WHERE profile_id=?', key)
@@ -299,6 +359,7 @@ export async function people(ctx) {
       break
     case 'publish': {
       check(own && b.authorized === true)
+      check(![p.region, p.city, p.category].includes('—'), 422, 'Заполните регион, город и тематику')
       check(
         JSON.parse(p.data).accounts.length &&
           JSON.parse(p.prices).length &&
@@ -316,11 +377,18 @@ export async function people(ctx) {
     case 'pause':
     case 'archive':
       check(own || (u.owner && (!p.user_id || b.action === 'pause')))
+      if (b.action === 'archive') {
+        const active =
+          "SELECT 1 FROM placements WHERE profile_id=? AND state NOT IN ('cancelled','published','blocked')"
+        check(!(await db.one(active, key)), 409, 'Закройте активные размещения перед архивацией')
+        db.guard('NOT EXISTS(' + active + ')', key)
+      }
       db.run(
         'UPDATE profiles SET state=?,publication_at=NULL WHERE id=?',
         b.action === 'pause' ? 'paused' : 'archived',
         key,
       )
+      db.run('DELETE FROM claim_requests WHERE profile_id=?', key)
       db.run('DELETE FROM invites WHERE profile_id=?', key)
       break
     default:

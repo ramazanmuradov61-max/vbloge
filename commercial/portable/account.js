@@ -6,7 +6,7 @@ const digest = (s) => createHash('sha256').update(s).digest('hex')
 const derive = (pw, salt) =>
   promisify(scrypt)(pw, salt, 64, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 * 1024 })
 const ttl = 7 * 86400
-export function accounts(db, origin, send) {
+export function accounts(db, origin, send, telegram, owner) {
   db.exec(`CREATE TABLE IF NOT EXISTS identities(id TEXT PRIMARY KEY,email TEXT UNIQUE,salt TEXT,secret BLOB);
 CREATE TABLE IF NOT EXISTS proofs(token TEXT PRIMARY KEY,email TEXT UNIQUE,kind TEXT,expires INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,identity TEXT REFERENCES identities(id),expires INTEGER);`)
@@ -60,9 +60,30 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,identity TEXT REFEREN
         if (!!exists === (action === 'reset')) {
           const code = random()
           sql('INSERT OR REPLACE INTO proofs VALUES(?,?,?,?)').run(digest(code), email, action, now + 1800000)
-          await send(email, origin + '/account#' + code, action)
+          await send(
+            email,
+            origin + '/account#' + code + (/^[a-f0-9-]{72}$/.test(body.invite) ? '~' + body.invite : ''),
+            action,
+          )
         }
         return
+      }
+      if (action === 'telegram') {
+        const email = address(body.email)
+        limit('telegram:' + email, 8)
+        const row = sql('SELECT id FROM identities WHERE email=?').get(email)
+        check(
+          row &&
+            email !== owner?.trim().toLowerCase() &&
+            typeof password === 'string' &&
+            /^[a-f0-9]{16}$/.test(password) &&
+            telegram?.consume(digest('email:' + row.id), password),
+          401,
+          'Проверьте почту и код Telegram',
+        )
+        const session = random()
+        sql('INSERT INTO sessions VALUES(?,?,?)').run(digest(session), row.id, now + ttl * 1000)
+        return set(session)
       }
       check(
         ['login', 'confirm'].includes(action) &&
@@ -97,6 +118,10 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,identity TEXT REFEREN
                 proof.email,
               ).id
               sql('DELETE FROM sessions WHERE identity=?').run(id)
+              if (telegram) {
+                const user = sql('SELECT id FROM members WHERE subject=?').get(digest('email:' + id))
+                if (user) telegram.disconnect(user.id)
+              }
             }
             db.exec('COMMIT')
           } catch (e) {

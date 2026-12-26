@@ -88,6 +88,7 @@ export function profile(v) {
 }
 export function visible(p, privateView = false) {
   const { id, name, handle, category, photo_id, city, region, version, state } = p
+  const busy = new Set(JSON.parse(p.busy || '[]'))
   const data = JSON.parse(p.data)
   if (!privateView) data.accounts = data.accounts.map(({ source, ...a }) => a)
   return {
@@ -102,7 +103,7 @@ export function visible(p, privateView = false) {
     state,
     ...data,
     prices: JSON.parse(p.prices),
-    dates: JSON.parse(p.dates).filter((d) => d >= today()),
+    dates: JSON.parse(p.dates).filter((d) => d >= today() && !busy.has(d)),
   }
 }
 export function capacity(c, prices) {

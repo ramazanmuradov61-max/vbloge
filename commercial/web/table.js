@@ -24,7 +24,7 @@ export async function table(file) {
     template
       .split(',')
       .slice(0, 6)
-      .some((k) => !keys.includes(k))
+      .some((k) => k !== 'email' && !keys.includes(k))
   )
     throw Error('Проверьте заголовки по шаблону и количество строк от 1 до 100')
   return data.map((r) =>

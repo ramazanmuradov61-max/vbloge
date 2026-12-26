@@ -1,3 +1,7 @@
+import { tick } from './jobs.js'
+import { bot } from './bot.js'
+import { digest } from '../storage.js'
+import { isIP } from 'node:net'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -27,8 +31,8 @@ export function open(file) {
   }
   return sql
 }
-export function application(sql, origin, send, owner) {
-  const auth = accounts(sql, origin, send)
+export function application(sql, origin, send, owner, telegram = null) {
+  const auth = accounts(sql, origin, send, telegram, owner)
   const prepare = (query, args = []) => {
     const stmt = sql.prepare(query)
     return {
@@ -76,9 +80,19 @@ export function application(sql, origin, send, owner) {
       if (url.pathname === '/account' || url.pathname === '/login.js') {
         if (req.method === 'GET') {
           const js = url.pathname === '/login.js'
-          return new Response(readFileSync(js ? 'portable/login.js' : 'portable/login.html'), {
-            headers: { ...meta, 'content-type': js ? 'text/javascript' : 'text/html; charset=utf-8' },
-          })
+          return new Response(
+            js
+              ? readFileSync('portable/login.js')
+              : readFileSync('portable/login.html', 'utf8').replace(
+                  '<!--bot-->',
+                  telegram
+                    ? '<button data-mode="telegram" class="btn secondary">Вход через Telegram</button>'
+                    : '',
+                ),
+            {
+              headers: { ...meta, 'content-type': js ? 'text/javascript' : 'text/html; charset=utf-8' },
+            },
+          )
         }
         check(req.headers.get('content-type') === 'application/json', 415)
         const cookie = await auth.action(req, await req.json(), ip)
@@ -91,7 +105,23 @@ export function application(sql, origin, send, owner) {
         return Response.redirect(
           origin + '/account' + (url.pathname.startsWith('/signout') ? '?logout=1' : ''),
         )
+      if (telegram && url.pathname === '/telegram/webhook' && req.method === 'POST') {
+        await telegram.webhook(req.headers.get('x-telegram-bot-api-secret-token'), await req.json())
+        return new Response(null, { status: 204 })
+      }
       const who = auth.user(req)
+      if (telegram && ['/telegram/link', '/telegram/disconnect'].includes(url.pathname)) {
+        check(who && req.method === 'POST' && req.headers.get('origin') === origin, 403)
+        const member = sql
+          .prepare('SELECT id FROM members WHERE subject=? AND id NOT IN (SELECT member_id FROM suspensions)')
+          .get(await digest('email:' + who.id))
+        check(member, 403)
+        if (url.pathname.endsWith('/disconnect')) {
+          telegram.disconnect(member.id)
+          return Response.json({ ok: true }, { headers: meta })
+        }
+        return Response.json({ url: telegram.link(member.id) }, { headers: meta })
+      }
       const headers = new Headers({ 'CF-Connecting-IP': ip })
       for (const name of ['origin', 'content-type', 'idempotency-key'])
         if (req.headers.has(name)) headers.set(name, req.headers.get(name))
@@ -106,7 +136,11 @@ export function application(sql, origin, send, owner) {
       )
       if (url.pathname === '/')
         return new Response(
-          (await r.text()).replace('<head>', '<head><meta name="independent" content="yes">'),
+          (await r.text()).replace(
+            '<head>',
+            '<head><meta name="independent" content="yes">' +
+              (telegram ? '<meta name="telegram" content="yes">' : ''),
+          ),
           { headers: r.headers },
         )
       return r
@@ -136,8 +170,25 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       secure: true,
       auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
     })
+  const sql = open(DB_FILE)
+  const telegram = bot(sql, {
+    enabled: process.env.TELEGRAM_ENABLED === '1',
+    name: process.env.BOT_NAME,
+    token: process.env.BOT_TOKEN,
+    secret: process.env.BOT_SECRET,
+  })
+  const run = async () => {
+    try {
+      tick(sql)
+      await telegram?.flush()
+    } catch {
+      console.error('Reminder or notification job failed')
+    }
+  }
+  run()
+  setInterval(run, 60000).unref()
   const serve = application(
-    open(DB_FILE),
+    sql,
     ORIGIN,
     smtp &&
       ((to, url, kind) =>
@@ -148,6 +199,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           text: 'Ссылка действует 30 минут. Если вы не запрашивали письмо, проигнорируйте его.\n' + url,
         })),
     OWNER_EMAIL,
+    telegram,
   )
   server(serve, () => ORIGIN).listen(Number(process.env.PORT || 3000), '127.0.0.1')
 }
@@ -167,7 +219,11 @@ export function server(serve, origin) {
           method: req.method,
           body: size ? Buffer.concat(chunks) : undefined,
         }),
-        req.socket.remoteAddress,
+        process.env.TRUST_PROXY === '1' &&
+          req.socket.remoteAddress === '127.0.0.1' &&
+          isIP(req.headers['x-real-ip'])
+          ? req.headers['x-real-ip']
+          : req.socket.remoteAddress,
       )
       res.writeHead(r.status, Object.fromEntries(r.headers))
       res.end(Buffer.from(await r.arrayBuffer()))
