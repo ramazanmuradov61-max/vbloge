@@ -381,3 +381,29 @@ test('Manager calendar rejects duplicate bookings, including repeated dates', as
   await o('/schedule/group', { ids: [p.id], star: true })
   assert.equal((await o('/people'))[0].starred, 1)
 })
+test('Owner refreshes due notifications once across visits', async (t) => {
+  const x = await setup(t),
+    o = x.client('owner')
+  await register(o)
+  const p = await o('/people', { name: 'Ирина' })
+  const c = await o('/clients', {
+    name: 'Ирина',
+    company: 'Кафе',
+    contact: 'Контакт',
+    city: 'Дербент',
+    stage: 'new',
+    budget: 0,
+  })
+  await o('/schedule', {
+    profile_id: p.id,
+    client_id: c.id,
+    day: '2020-01-01',
+    clock: '12:00',
+    amount: 15000,
+    paid: 0,
+    format: 'Клип',
+    state: 'confirmed',
+  })
+  for (let i = 0; i < 2; i++) await o('/schedule/refresh', {})
+  assert.equal((await o('/notifications')).filter((n) => n.event === 'booking.0').length, 1)
+})

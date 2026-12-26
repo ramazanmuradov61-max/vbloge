@@ -75,7 +75,7 @@ export async function inspectViews(getSource) {
       },
     },
     { addEventListener() {} },
-    { origin: 'https://fixture.invalid' },
+    { origin: 'https://fixture.invalid', hash: '#order' },
     () => null,
   )
   let screens = 0,
@@ -97,7 +97,7 @@ export async function inspectViews(getSource) {
       'owner',
       'm',
       ['roster', 'crm', 'approve'],
-      'home admin leads people clients client/new settings person/new person/a import',
+      'home admin leads people clients client/new settings person/new person/a import finance analytics order order/z notifications calendar calendar/2030-01-02/week calendar/2030-01-02/day calendar/2030-01-02/list',
     ],
     ['guest', null, [], 'home lead join u/maria'],
   ]) {
@@ -123,7 +123,29 @@ export async function inspectViews(getSource) {
       ],
       '/offers': [o],
       '/offers/o': { ...o, buyer: id === 'b' },
-      '/schedule': { events: [], deals: [], publishers: [], clients: [], hours: [] },
+      '/schedule': {
+        events: [
+          {
+            id: 'z',
+            profile_id: 'a',
+            client_id: 't',
+            clock: '11:00',
+            day: '2030-01-02',
+            format: 'Клип',
+            campaign: 'Кафе',
+            amount: 2000000,
+            paid: 750000,
+            state: 'confirmed',
+            author: 'Мария',
+            customer: 'Кафе',
+            minutes: 60,
+          },
+        ],
+        deals: [],
+        publishers: [person],
+        clients: [{ id: 't', company: 'Кафе' }],
+        hours: [1, 3],
+      },
       '/admin': {
         users: [
           { id: 'm', name: 'Владелец' },

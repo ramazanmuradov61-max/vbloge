@@ -1,3 +1,4 @@
+import { storageCheck } from './sites-health.js'
 import { schedule } from './schedule.js'
 import { admin } from './admin.js'
 import { imageType } from './media.js'
@@ -112,6 +113,16 @@ async function handle(req, env) {
     db = storage(env),
     at = new Date().toISOString()
   const u = await resolveActor(req, db, env)
+  if (
+    path === 'check-storage' &&
+    !key &&
+    write &&
+    env.CLOSED_PILOT === '1' &&
+    !u &&
+    !req.headers.has('origin') &&
+    req.headers.get('X-Vbloge-Check') === 'storage-v4'
+  )
+    return storageCheck(env)
   if (write) {
     check(req.headers.get('Origin') === url.origin, 403)
     const ip = await digest(

@@ -4,14 +4,14 @@ import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 
 // Only runs in the local test process. No test identities are included in the Worker.
-export async function edge(origin = 'https://fixture.invalid') {
+export async function edge(origin = 'https://fixture.invalid', bindings = {}) {
   const mf = new Miniflare({
     modules: true,
     script: await readFile('../commercial-candidate/server/index.js', 'utf8'),
     compatibilityDate: '2025-11-01',
     d1Databases: ['DB'],
     r2Buckets: ['BUCKET'],
-    bindings: { OWNER_EMAIL: 'owner@example.invalid' },
+    bindings: { ...bindings, OWNER_EMAIL: 'owner@example.invalid' },
   })
   try {
     const db = await mf.getD1Database('DB')

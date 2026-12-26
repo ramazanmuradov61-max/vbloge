@@ -36,6 +36,7 @@ export async function schedule({ db, u, b, key, write, notify, audit, at }) {
       morning: prefs?.morning ?? Number(u.owner),
     }
   }
+  if (key === 'refresh') return refreshInbox(db, u, at)
   if (key === 'prefs') {
     const hours = list(b.hours, 5)
     check(hours.every((h) => offsets.includes(h)))
@@ -133,4 +134,57 @@ export async function schedule({ db, u, b, key, write, notify, audit, at }) {
     ids.push(id)
   }
   return { id: ids[0], ids }
+}
+
+// Sites has no process timer. Refresh only the authenticated owner's inbox on visits.
+async function refreshInbox(db, u, at) {
+  check(u.owner)
+  const now = Date.parse(at)
+  const local = new Date(now + 10800000).toISOString()
+  const settings = await db.one('SELECT * FROM reminder_settings WHERE user_id=?', u.id)
+  const hours = settings ? JSON.parse(settings.hours) : offsets
+  const rows = await db.all(
+    "SELECT id,day,start,paid,amount FROM placements WHERE state NOT IN ('cancelled','published','blocked') AND start<=? ORDER BY start DESC",
+    now + 48 * 3600000,
+  )
+  const entries = []
+  if ((settings?.morning ?? 1) && local.slice(11, 13) >= '09') {
+    const day = local.slice(0, 10)
+    const today = rows.filter((e) => e.day === day)
+    entries.push([
+      'morning',
+      day,
+      'Размещений сегодня · ' +
+        today.length +
+        ' · без полной оплаты ' +
+        today.filter((e) => e.paid < e.amount).length,
+    ])
+  }
+  for (const e of rows) {
+    const h = offsets.filter((v) => e.start - now <= v * 3600000).at(-1)
+    if (hours.includes(h)) entries.push(['booking.' + h, e.id + ':' + e.start, e.id])
+  }
+  const queue = entries.map(([event, key, subject]) => ({
+    event,
+    key: u.id + ':' + event + ':' + key,
+    subject,
+  }))
+  for (let i = 0; i < queue.length; i += 100) {
+    const chunk = JSON.stringify(queue.slice(i, i + 100))
+    const pending =
+      " FROM json_each(?) j WHERE NOT EXISTS(SELECT 1 FROM reminder_log r WHERE r.key=json_extract(j.value,'$.key'))"
+    db.run(
+      "INSERT INTO alerts(user_id,event,subject,created_at) SELECT ?,json_extract(j.value,'$.event'),json_extract(j.value,'$.subject'),?" +
+        pending,
+      u.id,
+      at,
+      chunk,
+    )
+    db.run(
+      "INSERT OR IGNORE INTO reminder_log(key,created_at) SELECT json_extract(j.value,'$.key'),? FROM json_each(?) j",
+      at,
+      chunk,
+    )
+  }
+  return { ok: true }
 }

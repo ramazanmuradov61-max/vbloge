@@ -689,11 +689,14 @@ function planner(tab, key, extra, d) {
     button('resetPlan', 'Сбросить') +
     '</details>' +
     '<details><summary>Напоминания</summary>' +
+    (!independent()
+      ? '<small>Проверяем сроки ручных заказов при открытии рабочего дня и уведомлений.</small>'
+      : '') +
     form(
       'prefs',
       [48, 24, 3, 1, 0]
         .map((h) => flag('h' + h, h ? 'За ' + h + ' ч' : 'При просрочке', d.hours.includes(h)))
-        .join('') + (admin ? flag('morning', 'Сводка в 09:00 МСК', d.morning) : ''),
+        .join('') + (admin ? flag('morning', 'Сводка после 09:00 МСК', d.morning) : ''),
       'Сохранить',
     ) +
     '</details>' +
@@ -2216,6 +2219,14 @@ async function render() {
         go(pending)
         return
       }
+    }
+    if (!independent() && can('crm') && ['home', 'notifications'].includes(tab)) {
+      try {
+        await request('/schedule/refresh', {})
+      } catch {
+        feedback('Не удалось обновить напоминания')
+      }
+      if (n !== pageNo) return
     }
     nav(tab)
     const html = await page(tab, key, extra)
