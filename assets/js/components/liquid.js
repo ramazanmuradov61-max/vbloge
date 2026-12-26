@@ -1,0 +1,12 @@
+import {escapeHtml as e, button} from "./ui.js";
+import {animatedBottomNav, floatingPrimaryAction} from "./premium.js";
+import {roleSwitcher} from "./product.js";
+export const liquidSurface = (content, classes = "") => `<section class="liquid-surface ${e(classes)}">${content}</section>`;
+export const liquidButton = button;
+export const liquidTab = ({label, href, active}) => `<a class="liquid-tab ${active?"active":""}" href="${e(href)}">${e(label)}</a>`;
+export const liquidSegmentedControl = roleSwitcher;
+export const liquidBottomNav = animatedBottomNav;
+export const floatingActionButton = floatingPrimaryAction;
+export const glassModal = ({id,title,content,sheet=false}) => `<dialog id="${e(id)}" class="glass-modal ${sheet?"liquid-sheet":""}" aria-labelledby="${e(id)}-label"><header class="section-title"><h2 id="${e(id)}-label">${e(title)}</h2><button class="icon-button" type="button" data-glass-close aria-label="Закрыть">×</button></header>${content}</dialog>`;
+export const liquidBottomSheet = options => glassModal({...options,sheet:true});
+export const premiumStatusWidget = (label, value) => `<div class="liquid-metric"><small>${e(label)}</small><strong>${e(value)}</strong></div>`;

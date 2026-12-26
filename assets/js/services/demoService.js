@@ -5,25 +5,17 @@ const PREFIX = "public-demo";
 const uid = (type, index) => `${PREFIX}-${type}-${String(index).padStart(2, "0")}`;
 const isGeneratedId = (id) => String(id).startsWith(PREFIX) || String(id).startsWith("rc1-");
 
-const names = [
-  "Mila Fresh", "Fit Vika", "Tech Den", "City Food", "Beauty Katya", "Edu Lab", "Urban Nina", "Travel Anton",
-  "Home Chef", "Style Dasha", "Run Club", "Gadget Room", "Mama Market", "Coffee Map", "Finance Lite", "Green Home",
-  "Book Signal", "Cinema Week", "Design Vera", "Auto Simple", "Petra Travel", "Food Hunter", "Skin Guide", "Campus Life",
-  "Yoga Mira", "Code Mood", "Local Eats", "Nordic Wear", "Kids Review", "Smart Flat", "Street Lens", "Music Lab",
-  "Creator Max", "Beauty Wave", "Sport Lab", "Tech Sasha", "City Weekend", "Fit Doctor", "Style Base", "Edu Start",
-  "Food Vera", "Home Tech", "Travel Line", "Market Nina", "Video Team", "Daily Fit",
-];
+const names = ["Beauty Katya", "Edu Lab", "Urban Nina", "Travel Anton", "Home Chef", "Style Dasha", "Run Club", "Gadget Room", "Coffee Map", "Green Home", "Book Signal", "Design Vera", "Auto Simple", "Yoga Mira", "Code Mood", "Local Eats"];
+const companies = ["Luma Beauty", "Campus Market", "Urban Coffee", "GreenMeal", "FitCore", "Domio", "TravelMate", "Bookly"];
 
-const companies = ["Nord Social", "Nike", "Domio", "Campus Market", "GreenMeal", "Luma Beauty", "FinKit", "TravelMate", "Urban Coffee", "Bookly", "FitCore", "SmartHome Lab", "FreshDrop", "SkillBox Demo", "EcoWay", "Metro Kitchen", "StyleHub", "KidsPro", "AutoPilot", "CinemaGo"];
 const categories = ["Lifestyle", "Спорт", "Технологии", "Еда", "Beauty", "Образование"];
 const platforms = ["Shorts, Telegram", "VK Video, Shorts", "YouTube, Telegram", "Telegram, VK"];
 const stages = ["Приглашение", "Ожидание оплаты", "Escrow", "В работе", "Отчет отправлен", "Проверка", "Завершено"];
 
 export const demoScenarios = [
-  { id: "full-flow", title: "Demo №1: полный путь закупщика", description: "Кампания → приглашение → сделка → отчет → отзыв." },
-  { id: "ai-match", title: "Demo №2: AI подбирает блогера", description: "AI объясняет match score, риски и следующий шаг." },
-  { id: "ai-manager", title: "Сценарий №3: AI-план кампании", description: "План, прогнозы, риски, дедлайны и действия." },
-  { id: "deal-room", title: "Demo №4: Premium Deal Room", description: "Escrow, ТЗ, материалы, отчет, чат и документы." },
+ {id:"buyer",title:"Путь закупщика"}, {id:"blogger",title:"Путь блогера"},
+ {id:"create",title:"Создание кампании"}, {id:"invite",title:"Приглашение блогера"},
+ {id:"payment",title:"Оплата сделки"}, {id:"completed",title:"Завершенная кампания"},
 ];
 
 const clean = (state) => ({
@@ -44,17 +36,18 @@ const makeDemo = () => {
     id: uid("company", index + 1),
     name,
     logo: name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase(),
-    description: `${name} ведет influencer marketing через vbloge: кампании, сделки, escrow, отчеты и аналитику.`,
+    description: `${name}: продукты для повседневной жизни и сотрудничество с авторами.`,
     rating: 4.5 + ((index % 5) * 0.1),
     financeStatus: index % 3 === 0 ? "Escrow активен" : "Баланс готов",
     campaignIds: [],
   }));
   const bloggers = names.map((name, index) => {
-    const category = categories[index % categories.length];
+    const category = ["Beauty", "Образование", "Lifestyle", "Путешествия", "Еда", "Мода", "Спорт", "Технологии", "Еда", "Дом", "Образование", "Дом", "Авто", "Спорт", "Технологии", "Еда"][index % 16];
     const audience = 180 + index * 22;
     return {
       id: uid("blogger", index + 1),
       name,
+      mediaKey: ["ekaterina-volkova","dmitry-lebedev","anna-morozova","dmitry-lebedev","city-food","mila-fresh","fit-vika","dmitry-lebedev"][index % 8],
       category,
       city: ["Москва", "Казань", "Санкт-Петербург", "Екатеринбург", "Сочи", "Новосибирск"][index % 6],
       audience: `${audience} тыс.`,
@@ -72,15 +65,15 @@ const makeDemo = () => {
       dealIds: [],
     };
   });
-  const campaigns = Array.from({ length: 30 }, (_, index) => {
-    const brand = companies[index % 10];
-    const category = categories[index % categories.length];
-    const title = ["городская волна", "умный дом без сложности", "неделя полезных обедов", "back to school", "skin routine", "14 дней движения"][index % 6];
+  const campaigns = Array.from({ length: 8 }, (_, index) => {
+    const brand = companies[index % companies.length];
+    const category = ["Beauty", "Образование", "Еда", "Еда", "Спорт", "Технологии", "Путешествия", "Образование"][index];
+    const title = ["утренний уход", "новый учебный сезон", "кофейные маршруты", "неделя полезных обедов", "14 дней движения", "умный дом без сложности", "выходные у моря", "книжный клуб"][index];
     return {
       id: uid("campaign", index + 1),
       title: `${brand}: ${title}`,
       brand,
-      description: `Реалистичная демо-кампания ${brand} для проверки публичного показа продукта.`,
+      description: `Нативные интеграции ${brand}: личный опыт автора, полезная демонстрация и переход на сайт.`,
       budget: 420000 + index * 65000,
       platform: platforms[index % platforms.length],
       category,
@@ -90,7 +83,7 @@ const makeDemo = () => {
       status: ["Подбор", "На согласовании", "Активна", "Проверка"][index % 4],
       progress: [18, 34, 58, 76, 88][index % 5],
       dates: "июль 2026",
-      goal: "Показать полный путь от идеи кампании до завершенной сделки.",
+      goal: "Повысить узнаваемость продукта и получить переходы по промокоду.",
       channels: platforms[index % platforms.length].split(", "),
       bloggerIds: [],
       dealIds: [],
@@ -98,9 +91,9 @@ const makeDemo = () => {
       createdAt: new Date().toISOString(),
     };
   });
-  const deals = Array.from({ length: 50 }, (_, index) => {
+  const deals = Array.from({ length: 16 }, (_, index) => {
     const campaign = campaigns[index % campaigns.length];
-    const blogger = bloggers[(index * 3) % bloggers.length];
+    const blogger = bloggers[index % bloggers.length];
     const stageIndex = index % stages.length;
     return {
       id: uid("deal", index + 1),
@@ -159,6 +152,29 @@ export const demoService = {
     return getState();
   },
   reset: () => resetStore(),
+  resetInvestor({ backup = true } = {}) {
+    if (backup) localStorage.setItem("vbloge.investorBackup", this.exportStore());
+    const role = getState().currentRole;
+    resetStore();
+    this.generateDemoData();
+    const state = getState();
+    const date = days => new Date(Date.now() + days * 86400000).toISOString().slice(0,10);
+    const campaigns = state.campaigns.map((campaign,index) => ({ ...campaign, deadline: date(7 + index * 2), dates: date(7 + index * 2) }));
+    const deals = state.deals.map(deal => ({ ...deal, due: campaigns.find(campaign => campaign.id === deal.campaignId)?.deadline || date(14) }));
+    const generatedInvitations = deals.filter(deal => isGeneratedId(deal.id)).map(deal => ({id:deal.invitationId, campaignId:deal.campaignId, bloggerId:deal.bloggerId, buyerId:state.user.id, status:deal.stageIndex === 0 ? "Pending" : "Accepted", createdAt:new Date().toISOString()}));
+    setState({ campaigns, deals, invitations: [...state.invitations, ...generatedInvitations], currentRole: role, demoMode: true });
+    if (role) setRole(role);
+    sessionStorage.removeItem("vbloge.campaignDraft");
+    sessionStorage.removeItem("vbloge.activeCampaign");
+    return getState();
+  },
+  restoreInvestorBackup() {
+    const backup = localStorage.getItem("vbloge.investorBackup");
+    if (!backup) return false;
+    this.importStore(backup);
+    if (getState().currentRole) setRole(getState().currentRole);
+    return true;
+  },
   generateDemoData() {
     const base = clean(getState());
     const demo = makeDemo();
@@ -174,7 +190,7 @@ export const demoService = {
         ...base.notifications,
       ],
       reviews: [
-        ...demo.deals.filter((deal) => deal.stageIndex >= 5).slice(0, 24).map((deal, index) => ({ id: uid("review", index + 1), dealId: deal.id, campaignId: deal.campaignId, fromRole: index % 2 ? "blogger" : "buyer", toRole: index % 2 ? "buyer" : "blogger", targetId: index % 2 ? "company-nord-social" : deal.bloggerId, rating: 4 + (index % 2), comment: "Сильная подача, соблюдение дедлайна и прозрачный отчет.", tags: ["быстро отвечает", "качественный контент", "соблюдает сроки"], createdAt: new Date().toISOString() })),
+        ...demo.deals.filter((deal) => deal.stageIndex >= 6).slice(0, 24).map((deal, index) => ({ id: uid("review", index + 1), dealId: deal.id, campaignId: deal.campaignId, fromRole: index % 2 ? "blogger" : "buyer", toRole: index % 2 ? "buyer" : "blogger", targetId: index % 2 ? "company-nord-social" : deal.bloggerId, rating: 4 + (index % 2), comment: "Сильная подача, соблюдение дедлайна и прозрачный отчет.", tags: ["быстро отвечает", "качественный контент", "соблюдает сроки"], createdAt: new Date().toISOString() })),
         ...base.reviews,
       ],
       aiHistory: [
@@ -185,13 +201,24 @@ export const demoService = {
     return getState();
   },
   runScenario(id) {
+    if (["buyer","blogger","create","invite","payment","completed"].includes(id)) {
+      setRole(id === "blogger" ? "blogger" : "buyer");
+      if(id === "create") { sessionStorage.setItem("vbloge.openCampaignCreate","1"); return "/campaigns"; }
+      if(id === "invite") return "/bloggers";
+      if(id === "blogger") return "/invitations";
+      if(id === "buyer") return "/home";
+      const deal = getState().deals.find(deal => id === "payment" ? deal.stageIndex === 1 : deal.stageIndex === 6);
+      return deal ? `/deals/${deal.id}` : "/deals";
+    }
     if (id === "full-flow") {
       this.generateDemoData();
       setRole("buyer");
       const campaign = createCampaign({ title: "Urban Active: запуск капсулы", description: "Публичный сценарий: кампания, приглашение, сделка, отчет и отзыв.", budget: 520000, platform: "Shorts, Telegram", category: "Lifestyle", deadline: "2026-07-24", requirements: "Нативный сценарий, CTA, промокод, маркировка и отчет.", attachments: ["urban-active-brief.pdf"] });
       const bloggerId = getState().bloggers.find((item) => item.name === "Mila Fresh")?.id || getState().bloggers[0]?.id;
       const invitation = createInvitation({ bloggerId, campaignId: campaign.id });
+      setRole("blogger");
       const deal = acceptInvitation(invitation.id);
+      setRole("buyer");
       advanceDeal(deal.id);
       advanceDeal(deal.id);
       advanceDeal(deal.id);

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>vbloge · Кабинет</title>
+    <link rel="icon" href="/assets/images/favicon.svg" />
+    <link rel="stylesheet" href="/assets/css/design-system.css" />
+    <link rel="stylesheet" href="/assets/css/screens.css" />
+    <link rel="stylesheet" href="/assets/css/conversations.css" />
+    <link rel="stylesheet" href="/commercial.css" />
+  </head>
+  <body>
+    <div class="business">
+      <header class="topbar">
+        <a class="brand" href="#home"><span class="brand-mark">V</span>vbloge</a>
+        <nav id="identity"></nav>
+      </header>
+      <p id="notice" role="status" hidden></p>
+      <main id="view" class="page" aria-live="polite"></main>
+      <nav id="tabs" aria-label="Разделы"></nav>
+    </div>
+    <dialog id="sheet">
+      <form method="dialog"><button class="icon-button" aria-label="Закрыть">✕</button></form>
+      <section id="pane"></section>
+    </dialog>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>

@@ -1,25 +1,29 @@
+import { campaignThumbnail, aiSuggestionCard, dealStatusWidget, premiumHero, profileAvatar } from "../components/premium.js";
+import { demoCreatorId, getBlogger, getDeal, getCampaign, unreadCount, enrichDeal, getState, setRole } from "../store.js";
+import { liquidSegmentedControl } from "../components/liquid.js";
+import { quickAction } from "../components/product.js";
 import { actionCenterService } from "../services/actionCenterService.js";
-import { automationService } from "../services/automationService.js";
-import { enrichDeal, getState, setRole } from "../store.js";
-import { escapeHtml } from "../components/ui.js";
+import { activeApplication, bookable, eligible } from "../services/marketRules.js";
+import { escapeHtml, money } from "../components/ui.js";
 import { icon } from "../components/icons.js";
-import { aiSuggestionCard, dealStatusWidget, premiumHero, profileAvatar } from "../components/premium.js";
 
-const productText = (value) =>
-  String(value || "")
-    .replace(/\bStore\b/g, "данных")
-    .replace(/Public Demo/gi, "Готовый сценарий")
-    .replace(/demo/gi, "сценарий")
-    .replace(/демо/gi, "сценарий")
-    .replace(/РК/g, "кампания")
-    .replace(/рк/g, "кампания");
+const productText = value => String(value || "").replace(/Escrow/gi,"Средства в резерве");
 
-const roleSwitcher = (currentRole) => `
-  <div class="role-switcher" aria-label="Переключатель роли">
-    <button class="${currentRole === "buyer" ? "active" : ""}" type="button" data-role-switch="buyer">Закупщик</button>
-    <button class="${currentRole === "blogger" ? "active" : ""}" type="button" data-role-switch="blogger">Блогер</button>
-  </div>
-`;
+function campaignPrint(campaign) {
+  return campaignThumbnail({campaign,className:"studio-print",loading:"eager"});
+}
+function creatorPrint(creator) {
+  return profileAvatar({person:creator,size:"xl",className:"studio-print",loading:"eager"});
+}
+export function photoStack(campaign = null) {
+  const people = getState().bloggers;
+  return `<div class="photo-stack">
+    ${creatorPrint(people.find(p=>p.mediaKey==="anton") || people[1])}
+    ${creatorPrint(people.find(p=>p.mediaKey==="daria") || people[2])}
+    ${campaign ? campaignPrint(campaign) : creatorPrint(people[0])}
+    <span class="print-stamp">${icon(campaign?"invitations":"favorite",{size:22})}</span>
+  </div>`;
+}
 
 const showRoleToast = (label) => {
   const current = document.querySelector(".role-toast");
@@ -29,28 +33,6 @@ const showRoleToast = (label) => {
   toast.textContent = `Роль: ${label}`;
   document.body.append(toast);
   window.setTimeout(() => toast.remove(), 1500);
-};
-
-const actionCard = ({ href, icon, title, text }) => {
-  const opensCampaign = href === "#/campaigns#create";
-  const targetHref = opensCampaign ? "#/campaigns" : href;
-  return `
-  <a class="mobile-action" href="${escapeHtml(targetHref)}" ${opensCampaign ? "data-open-campaign" : ""} aria-label="${escapeHtml(productText(title))}">
-    <span aria-hidden="true">${iconForAction(targetHref, icon)}</span>
-    <strong>${escapeHtml(productText(title))}</strong>
-    ${text ? `<small>${escapeHtml(productText(text))}</small>` : ""}
-  </a>
-`;
-};
-
-const iconForAction = (href, fallback) => {
-  if (href.includes("campaign")) return icon(fallback === "plus" ? "plus" : "campaigns", { size: 20 });
-  if (href.includes("blogger")) return icon("users", { size: 20 });
-  if (href.includes("invitation")) return icon("invitations", { size: 20 });
-  if (href.includes("deal")) return icon("deals", { size: 20 });
-  if (href.includes("chat")) return icon("chat", { size: 20 });
-  if (href.includes("profile")) return icon("profile", { size: 20 });
-  return icon("arrow", { size: 20 });
 };
 
 const actionCenterItem = (item) => `
@@ -66,27 +48,19 @@ const actionCenterItem = (item) => `
 
 const miniDeal = (deal) => dealStatusWidget({ deal, campaign: deal.campaign, blogger: deal.blogger });
 
-const miniMessage = (thread) => {
-  const messages = getState().messages[thread.id] || [];
-  const last = messages[messages.length - 1];
-  return `
-    <a class="home-message-row" href="#/chat/${thread.id}">
-      ${profileAvatar({ person: { id: thread.bloggerId, name: thread.title }, name: productText(thread.title), size: "sm", online: true })}
-      <span class="home-message-copy">
-        <strong>${escapeHtml(productText(thread.title))}</strong>
-        <small>${escapeHtml(productText(last?.text || thread.subtitle || "Открыть переписку"))}</small>
-      </span>
-      <span class="list-card-tail"><small>${escapeHtml(last?.time || "")}</small>${icon("chevron", { size: 17 })}</span>
-    </a>
-  `;
+const miniMessage = thread => {
+  const last = getState().messages[thread.id]?.at(-1);
+  const campaign = getCampaign(thread.campaignId || getDeal(thread.dealId)?.campaignId);
+  const creator = getBlogger(thread.bloggerId || getDeal(thread.dealId)?.bloggerId);
+  const isBlogger = getState().currentRole === "blogger";
+  const count = unreadCount(thread.id);
+  return `<a class="home-message-row" href="#/chat/${thread.id}">
+    ${isBlogger ? campaignThumbnail({campaign,className:"home-chat-brand"}) : profileAvatar({person:creator,size:"sm"})}
+    <span class="home-message-copy"><strong>${escapeHtml(isBlogger ? campaign?.brand : creator?.displayName || creator?.name)}</strong>
+    <small>${escapeHtml(last?.text || thread.subtitle || "Открыть переписку")}</small></span>
+    <span class="list-card-tail"><small>${escapeHtml(last?.time || "")}</small>${count?`<b class="unread-badge">${count}</b>`:icon("chevron",{size:18})}</span>
+  </a>`;
 };
-
-const aiAdviceBlock = ({ title, text, href, action }) => `
-  <section class="mobile-section ai-day-advice">
-    <div class="section-title"><h2>Совет на сегодня</h2><a href="#/ai">Все</a></div>
-    ${aiSuggestionCard({ title: productText(title), text: productText(text), href, action })}
-  </section>
-`;
 
 const emptyPrompt = ({ title, text, href, action }) => `
   <a class="mobile-list-card zero-empty-prompt" href="${escapeHtml(href)}">
@@ -103,100 +77,84 @@ export const homeView = {
   render() {
     const state = getState();
     const isBlogger = state.currentRole === "blogger";
-    const visibleDeals = state.deals
-      .filter((deal) => !isBlogger || deal.bloggerId === "mila-fresh")
-      .map(enrichDeal)
-      .slice(0, 2);
-    const recentThreads = state.chatThreads.slice(0, 2);
-    const heroItem = actionCenterService.hero({ role: state.currentRole });
-    const automation = automationService.top({ role: state.currentRole });
-    const actionItems = actionCenterService.list({ role: state.currentRole, limit: 2 });
-    const aiAdvice = automation || heroItem || {
-      title: "Сегодня нет срочных задач",
-      text: "Можно спокойно проверить активные сделки и сообщения.",
-      href: "#/deals",
-      action: "Открыть",
-    };
-    const hero = heroItem
-      ? {
-          kicker: heroItem.source,
-          title: heroItem.title,
-          text: heroItem.text,
-          href: heroItem.href,
-          action: heroItem.action,
-        }
-      : {
-          kicker: "Сегодня",
-          title: isBlogger ? "Проверьте приглашения и публикации" : "Проверьте кампании и сделки",
-          text: isBlogger ? "vbloge показывает, где нужен ваш ответ." : "vbloge уже собрал главный следующий шаг.",
-          href: isBlogger ? "#/invitations" : "#/campaigns",
-          action: isBlogger ? "Открыть" : "Создать кампанию",
-        };
+    const person = getBlogger(demoCreatorId);
+    const mine = deal => !isBlogger || deal.bloggerId === demoCreatorId;
+    const visibleDeals = state.deals.filter(d=>mine(d) && d.stageIndex<6).map(enrichDeal);
+    const incoming = state.invitations.filter(i=>i.bloggerId===demoCreatorId && i.status==="Pending");
+    const recentThreads = state.chatThreads.filter(t=>!isBlogger || getDeal(t.dealId)?.bloggerId===demoCreatorId).slice(0,2);
+    const active = visibleDeals.filter(d=>isBlogger ? [2,3].includes(d.stageIndex) || /правк/i.test(d.status) : [1,4,5].includes(d.stageIndex) && !/правк/i.test(d.status));
+    const applicants = state.applications.filter(activeApplication);
+    const firstOffer = getCampaign(incoming[0]?.campaignId);
+    const available = state.campaigns.find(c=>bookable(c,state.deals) && eligible(c,person)
+      && !state.deals.some(d=>d.campaignId===c.id && d.bloggerId===person.id)
+      && !applicants.some(a=>a.campaignId===c.id && a.bloggerId===person.id));
+    const open = state.campaigns.filter(c=>c.visibility==="open" && c.recruitmentStatus==="published");
+    const waiting = isBlogger ? incoming.length : applicants.length;
+    const name = isBlogger ? (person?.displayName || person?.name) : state.user.name;
+    const actionsDue = active.length + waiting;
+    const actionItems = actionCenterService.list({ role: state.currentRole, limit: 30 })
+      .filter(item => item.source !== "Совет" && item.tone !== "success" && item.href !== "#/notifications").slice(0, 2);
+    const spotlight = isBlogger ? firstOffer || active[0]?.campaign || available : null;
+    const hero = !isBlogger ? {
+      kicker: "Каталог авторов",title:"Блогеры для кампании",actionLabel:"Найти блогера",actionHref:"#/bloggers",
+    } : firstOffer ? {
+      kicker:"Новое приглашение",title:firstOffer.title,actionLabel:"Посмотреть",actionHref:"#/invitations",
+    } : active.length ? {
+      kicker:"В работе",title:active[0].campaign.title,actionLabel:"Открыть сделку",actionHref:`#/deals/${active[0].id}`,
+    } : {kicker:"Открытый набор",title:"Кампании для вас",actionLabel:"Найти рекламу",actionHref:"#/marketplace"};
     const actions = isBlogger
       ? [
-          { href: "#/campaigns", icon: "campaigns", title: "Кампании" },
+          { href: "#/marketplace", icon: "compass", title: "Реклама" },
           { href: "#/invitations", icon: "invitations", title: "Приглашения" },
           { href: "#/deals", icon: "deals", title: "Сделки" },
           { href: "#/chat", icon: "chat", title: "Чаты" },
         ]
       : [
-          { href: "#/campaigns#create", icon: "plus", title: "Новая кампания" },
-          { href: "#/bloggers", icon: "users", title: "Найти блогера" },
+          { href: "#/campaigns", icon: "campaigns", title: "Кампании" },
+          { href: "#/invitations", icon: "invitations", title: "Приглашения" },
           { href: "#/deals", icon: "deals", title: "Сделки" },
           { href: "#/chat", icon: "chat", title: "Чаты" },
         ];
 
+    const reviewCampaign = open.find(c=>applicants.some(a=>a.campaignId===c.id));
+    const reviewCount = applicants.filter(a=>a.campaignId===reviewCampaign?.id).length;
+    const recentDeals = [...new Map([...active,...visibleDeals].map(d=>[d.campaignId,d])).values()].slice(0,2);
     return `
       <section class="page mobile-home zero-friction-home">
         <header class="mobile-home-top">
           <div>
-            <h1>${isBlogger ? "Добрый день, Mila" : "Добрый день, Анна"}</h1>
-            <p class="lead">${actionItems.length ? `${actionItems.length} ${actionItems.length === 1 ? "задача" : "задачи"} требуют внимания` : "Срочных задач нет"}</p>
+            <h1>Добрый день, ${escapeHtml(name?.split(" ")[0] || "Анна")}</h1>
+            <p class="lead">${actionsDue ? `Ждут ответа · ${waiting} &nbsp; / &nbsp; Сделки в работе · ${visibleDeals.length}` : "Все задачи на сегодня выполнены"}</p>
           </div>
-          ${roleSwitcher(state.currentRole)}
+          ${liquidSegmentedControl(state.currentRole)}
         </header>
 
-        ${premiumHero({
-          kicker: productText(hero.kicker),
-          title: productText(hero.title),
-          text: productText(hero.text),
-          actionLabel: productText(hero.action),
-          actionHref: hero.href,
-          visual: /оплат|выплат|бюджет/i.test(`${hero.title} ${hero.text}`) ? "wallet" : isBlogger ? "creative" : "documents",
-        })}
+        ${premiumHero({...hero,visual:"studio",artwork:photoStack(spotlight)})}
 
         <section class="mobile-action-grid zero-quick-actions">
-          ${actions.map(actionCard).join("")}
+          ${actions.map(a=>quickAction({href:a.href,title:a.title,iconName:a.icon})).join("")}
         </section>
 
-        <section class="mobile-section smart-action-center">
-          <div class="section-title">
-            <h2>Что требует внимания</h2>
-            <a href="#/notifications">Открыть все</a>
-          </div>
-          <div class="action-center-grid">
-            ${
-              actionItems.length
-                ? actionItems.map(actionCenterItem).join("")
-                : emptyPrompt({
-                    title: "Срочных задач нет",
-                    text: "Можно перейти к активным сделкам и проверить следующий шаг.",
-                    href: "#/deals",
-                    action: "Проверить",
-                  })
-            }
-          </div>
-        </section>
+        ${!isBlogger && reviewCampaign ? `<section class="mobile-section response-preview">
+          <div class="section-title"><h2>Отклики блогеров</h2><a href="#/campaigns/${reviewCampaign.id}">Все · ${reviewCount} ${icon("chevron",{size:15})}</a></div>
+          <a class="response-feature" href="#/campaigns/${reviewCampaign.id}">
+            ${campaignThumbnail({campaign:reviewCampaign,className:"response-media",loading:"eager"})}
+            <span class="response-caption"><small>${escapeHtml(reviewCampaign.brand)}</small><strong>${escapeHtml(reviewCampaign.title)}</strong>
+            <span class="people-line">${applicants.filter(a=>a.campaignId===reviewCampaign.id).slice(0,3).map(a=>profileAvatar({person:getBlogger(a.bloggerId),size:"xs"})).join("")}${reviewCount>3?`<b>+${reviewCount-3}</b>`:""}</span></span>
+            ${icon("chevron",{size:18})}
+          </a></section>` : `<section class="mobile-section smart-action-center">
+          <div class="section-title"><h2>Требуют внимания</h2><a href="#/notifications">Все</a></div>
+          <div class="action-center-grid">${actionItems.map(actionCenterItem).join("") || emptyPrompt({title:"Новых задач нет",text:"Посмотрите ближайшие даты",href:"#/calendar",action:"Календарь"})}</div></section>`}
 
         <section class="mobile-section">
           <div class="section-title">
-            <h2>Активные сделки</h2>
+            <h2>Сделки в работе</h2>
             <a href="#/deals">Все</a>
           </div>
           <div class="premium-list">
             ${
               visibleDeals.length
-                ? visibleDeals.map(miniDeal).join("")
+                ? recentDeals.map(miniDeal).join("")
                 : emptyPrompt({ title: "Сделок пока нет", text: isBlogger ? "Проверьте новые приглашения от брендов." : "Создайте кампанию и пригласите блогера.", href: isBlogger ? "#/invitations" : "#/campaigns", action: isBlogger ? "Приглашения" : "Создать" })
             }
           </div>
@@ -214,12 +172,7 @@ export const homeView = {
           }</div>
         </section>
 
-        ${aiAdviceBlock({
-          title: aiAdvice.title,
-          text: aiAdvice.text,
-          href: aiAdvice.href || "#/ai",
-          action: aiAdvice.action || "Открыть",
-        })}
+        <section class="mobile-section ai-day-advice"><div class="section-title"><h2>Помощник</h2><a href="#/ai">Открыть</a></div>${aiSuggestionCard({title:isBlogger ? "Ваша подача. Понятный план." : "Хорошая реклама начинается с брифа",text:isBlogger ? "Сценарий, согласование и публикация — разберем следующий шаг." : "Соберите задачу для автора, сценарий и требования к интеграции.",href:"#/ai",action:isBlogger ? "Подготовить интеграцию" : "Подготовить бриф"})}</section>
       </section>
     `;
   },

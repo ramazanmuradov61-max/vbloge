@@ -1,54 +1,27 @@
-import { enrichDeal, getState } from "../store.js";
+import { demoCreatorId, enrichDeal, getState } from "../store.js";
+import { dealCard } from "../components/product.js";
 import { escapeHtml, money, pageHeader, smartEmptyState, statusBadge } from "../components/ui.js";
 import { icon } from "../components/icons.js";
 import { campaignThumbnail, profileAvatar } from "../components/premium.js";
-
-const productText = (value) =>
-  String(value || "")
-    .replace(/Public Demo/gi, "Готовый сценарий")
-    .replace(/demo/gi, "сценарий")
-    .replace(/демо/gi, "сценарий")
-    .replace(/РК/g, "кампания")
-    .replace(/рк/g, "кампания");
-
-const dealCard = (deal) => {
-  const campaign = deal.campaign || { id: deal.campaignId || "", title: "Кампания не найдена" };
-  const blogger = deal.blogger || { id: deal.bloggerId || "", name: "Блогер не найден" };
-  return `
-    <article class="deal-list-card">
-      <a class="deal-list-main" href="#/deals/${deal.id}">
-        ${campaignThumbnail({ campaign, className: "deal-list-thumbnail" })}
-        <span class="deal-list-copy">
-          <strong>${escapeHtml(productText(campaign.title))}</strong>
-          <small class="deal-list-person">${profileAvatar({ person: blogger, size: "xs", online: true })}${escapeHtml(blogger.name)} · ${escapeHtml(deal.number)}</small>
-          <span class="deal-list-mobile-facts"><b>${money(deal.amount)}</b><small>${escapeHtml(deal.due || "Без срока")}</small></span>
-        </span>
-        <span class="list-card-tail">${statusBadge(deal.status)}${icon("chevron", { size: 17 })}</span>
-      </a>
-      <div class="deal-list-meta">
-        <span><small>Сумма</small><strong>${money(deal.amount)}</strong></span>
-        <span><small>Срок</small><strong>${escapeHtml(deal.due || "Без срока")}</strong></span>
-        <a class="icon-button" href="#/chat/${deal.chatId}" aria-label="Открыть чат">${icon("chat", { size: 17 })}</a>
-      </div>
-    </article>
-  `;
-};
 
 export const dealsView = {
   title: "Сделки",
   render() {
     const state = getState();
     const deals = state.deals
-      .filter((deal) => state.currentRole !== "blogger" || deal.bloggerId === "mila-fresh")
+      .filter((deal) => state.currentRole !== "blogger" || deal.bloggerId === demoCreatorId)
       .map(enrichDeal);
 
     return `
       <section class="page deals-mobile-list">
         ${pageHeader({
           title: "Сделки",
-          lead: `${deals.length} активных · следующий шаг внутри каждой сделки`,
+          lead: `В работе · ${deals.filter(d=>d.stageIndex<6).length}  /  Завершено · ${deals.filter(d=>d.stageIndex>=6).length}`,
           actions: `<a class="icon-button" href="#/invitations" aria-label="Приглашения">${icon("invitations", { size: 19 })}</a>`,
         })}
+        <label class="mobile-inline-search">${icon("search")}<input type="search" data-deal-query placeholder="Кампания, бренд или автор" aria-label="Найти сделку"></label>
+        <div class="niche-rail deal-filters">${[["all","Все"],["action","Мой ход"],["waiting","В ожидании"],["done","Завершены"]].map(([key,title])=>`<button type="button" data-deal-filter="${key}" aria-pressed="${key==="all"}">${title}</button>`).join("")}</div>
+        <p hidden data-deal-empty class="empty">Сделок с такими условиями нет. Попробуйте другой фильтр.</p>
         <div class="stack-list">
           ${
             deals.length
@@ -62,5 +35,21 @@ export const dealsView = {
         </div>
       </section>
     `;
+  },
+  mount() {
+    const input = document.querySelector("[data-deal-query]");
+    const buttons = [...document.querySelectorAll("[data-deal-filter]")];
+    const cards = [...document.querySelectorAll("[data-deal-row]")];
+    let filter = "all";
+    const apply = () => {
+      for (const card of cards) {
+        card.hidden = (filter!=="all" && card.dataset.dealState!==filter)
+          || !card.dataset.dealSearch.includes(input.value.trim().toLowerCase());
+      }
+      document.querySelector("[data-deal-empty]").hidden = !cards.length || cards.some(c=>!c.hidden);
+      for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.dealFilter===filter));
+    };
+    input.addEventListener("input",apply);
+    buttons.forEach(button=>button.addEventListener("click",()=>{filter=button.dataset.dealFilter;apply();}));
   },
 };

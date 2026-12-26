@@ -42,7 +42,7 @@ const campaignIndex = (campaign) => {
   const state = getState();
   const relatedDeals = state.deals.filter((deal) => deal.campaignId === campaign.id);
   const invitations = state.invitations.filter((item) => item.campaignId === campaign.id);
-  if (relatedDeals.some((deal) => deal.review || Number(deal.stageIndex || 0) >= 6)) return 7;
+  if (relatedDeals.length && relatedDeals.every((deal) => deal.review || Number(deal.stageIndex || 0) >= 6)) return 7;
   if (relatedDeals.some((deal) => hasReport(deal) || Number(deal.stageIndex || 0) >= 5)) return 6;
   if (relatedDeals.some((deal) => Number(deal.stageIndex || 0) >= 3)) return 5;
   if (relatedDeals.length) return 4;
@@ -65,7 +65,7 @@ export const workflowEngine = {
     if (!deal) return null;
     const currentIndex = dealIndex(deal);
     const current = dealStages[currentIndex];
-    const next = dealStages[Math.min(currentIndex + 1, dealStages.length - 1)];
+    const next = Number(deal.stageIndex) === 1 ? { ...dealStages[3], title: "Подготовка креатива" } : dealStages[Math.min(currentIndex + 1, dealStages.length - 1)];
     return {
       type: "deal",
       entityId: deal.id,

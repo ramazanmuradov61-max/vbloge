@@ -1,3 +1,6 @@
+import { conversationFiles, mine, photoSource, safeLink } from "../services/conversationService.js";
+import {getState} from "../store.js";
+import {formatDate} from "../components/ui.js";
 import { documentService } from "../services/documentService.js";
 import { dealRoomService } from "../services/dealRoomService.js";
 import { escrowService } from "../services/escrowService.js";
@@ -17,7 +20,7 @@ const workflowStages = [
   { key: "review", title: "Отзывы", match: [9] },
 ];
 
-const safe = (value, fallback = "Не задано") => escapeHtml(value || fallback);
+const safe = (value, fallback = "Не задано") => escapeHtml(String(value || fallback).replace(/Deal Room/g,"Сделка").replace(/escrow/gi,"демо-резерв"));
 
 const statusTone = (deal, report, escrow) => {
   if (/правк|problem|ошиб|risk/i.test(`${deal.status} ${report.reviewStatus} ${escrow.paymentStatus}`)) return "orange";
@@ -27,116 +30,25 @@ const statusTone = (deal, report, escrow) => {
 };
 
 const countdown = (deal) => {
-  const label = Number(deal.stageIndex || 0) >= 5 ? "До оплаты" : "До публикации";
-  const value = Number(deal.stageIndex || 0) >= 5 ? "5 часов" : "2 дня";
-  return { label, value };
+  const days = Math.ceil((new Date(`${deal.due}T23:59:59`) - Date.now()) / 86400000);
+  return { label: Number(deal.stageIndex) >= 6 ? "Сделка завершена" : "До дедлайна", value: Number(deal.stageIndex) >= 6 ? "Готово" : Number.isFinite(days) ? days < 0 ? "Срок прошел" : days === 0 ? "Сегодня" : `${days} дн.` : "Без срока" };
 };
 
 const primaryStep = ({ deal, report, isBuyer, canPay, canApprove, canUploadMaterials, canUploadReport, canReview, canWithdraw }) => {
-  const stageIndex = Number(deal.stageIndex || 0);
-  const hasReport = Boolean(report.publicationUrl || deal.report);
-  const isInvitationStatus = /приглаш|invitation/i.test(`${deal.status} ${deal.stage}`);
-
-  if (stageIndex <= 0 || isInvitationStatus) {
-    return {
-      status: "Ожидается принятие приглашения",
-      title: "Блогер должен подтвердить участие",
-      text: "Сделка создана, но следующий рабочий этап начнется после принятия условий.",
-      action: isBuyer ? "Открыть ленту" : "Проверить условия",
-      actionType: "activity",
-      owner: "Блогер",
-    };
-  }
-
-  if (canPay && stageIndex >= 1) {
-    return {
-      status: "Ожидается действие закупщика",
-      title: "Подтвердите безопасную оплату",
-      text: "После оплаты бюджет будет зафиксирован, и блогер сможет начать работу.",
-      action: "Подтвердить оплату",
-      actionType: "pay",
-      owner: "Закупщик",
-    };
-  }
-
-  if (canUploadMaterials && stageIndex < 4) {
-    return {
-      status: "Ожидается действие блогера",
-      title: "Загрузите креатив или материалы",
-      text: "Добавьте ссылку, файл или комментарий, чтобы закупщик мог быстро утвердить следующий шаг.",
-      action: "Загрузить креатив",
-      actionType: "materials",
-      owner: "Блогер",
-    };
-  }
-
-  if (isBuyer && stageIndex >= 3 && !hasReport) {
-    return {
-      status: "Ожидается действие блогера",
-      title: "Ждем материалы или публикацию",
-      text: "У блогера следующий шаг. При необходимости отправьте короткое напоминание в ленту сделки.",
-      action: "Открыть ленту",
-      actionType: "activity",
-      owner: "Блогер",
-    };
-  }
-
-  if (canUploadReport && !hasReport) {
-    return {
-      status: "Ожидается публикация",
-      title: "Отправьте отчет по интеграции",
-      text: "Нужны ссылка на публикацию, охват, просмотры, клики и короткий комментарий.",
-      action: "Отправить отчет",
-      actionType: "report",
-      owner: "Блогер",
-    };
-  }
-
-  if (canReview && stageIndex >= 6) {
-    return {
-      status: "Финальный шаг",
-      title: "Оставьте отзыв по сделке",
-      text: "Оценка и теги помогут обновить рейтинг и историю сотрудничества.",
-      action: "Оставить отзыв",
-      actionType: "review",
-      owner: isBuyer ? "Закупщик" : "Блогер",
-    };
-  }
-
-  if (canApprove && hasReport) {
-    return {
-      status: "Ожидается действие закупщика",
-      title: "Проверьте отчет и подтвердите результат",
-      text: "Сверьте ссылку, метрики, CTA и отметьте отчет как подтвержденный.",
-      action: "Утвердить отчет",
-      actionType: "approve-report",
-      owner: "Закупщик",
-    };
-  }
-
-  if (canWithdraw) {
-    return {
-      status: "Ожидается выплата",
-      title: "Запросите выплату по завершенной работе",
-      text: "Сделка готова к финансовому закрытию. Запрос будет зафиксирован в ленте.",
-      action: "Запросить выплату",
-      actionType: "withdraw",
-      owner: "Блогер",
-    };
-  }
-
-  return {
-    status: "Сделка в работе",
-    title: "Следующий шаг уже зафиксирован",
-    text: "Проверьте ленту активности и при необходимости напишите участнику сделки.",
-    action: isBuyer ? "Перейти к этапу" : "Открыть ленту",
-    actionType: isBuyer ? "next-stage" : "activity",
-    owner: isBuyer ? "Закупщик" : "Обе стороны",
-  };
+  const n=Number(deal.stageIndex || 0);
+  const step=(title,text,action,actionType,owner)=>({title,text,action,actionType,owner,status:`Следующий шаг · ${owner}`});
+  if(n>=6) return canReview ? step("Как прошло сотрудничество?","Результат принят. Поделитесь впечатлением — оценка обновит рейтинг.","Оставить отзыв","review",isBuyer?"Рекламодатель":"Блогер") : step("Сотрудничество завершено","Ваш отзыв сохранен. Условия, переписка и результат остаются в истории.","Открыть историю","history","Обе стороны");
+  if(n===5) return isBuyer ? step("Результат принят","Осталось подтвердить демонстрационную выплату. Реальные деньги не списываются.","Завершить демо-сделку","release","Рекламодатель") : step("Результат принят рекламодателем","Ожидаем подтверждение демонстрационной выплаты.","Открыть переписку","activity","Рекламодатель");
+  if(n===4 && /правк/i.test(deal.status || report.reviewStatus)) return isBuyer ? step("Результат на доработке","Автор видит запрос правок. Дождитесь новой версии результата.","Обсудить правки","activity","Блогер") : step("Внесите правки и отправьте новую версию","Уточните замечания в чате, обновите ссылку и комментарий к результату.","Отправить исправления","report","Блогер");
+  if(n===4) return isBuyer ? step("Проверьте результат","Откройте ссылку и метрики ниже. Примите работу или запросите правки.","Принять работу","approve-report","Рекламодатель") : step("Результат на проверке","Рекламодатель проверяет публикацию и отчет. Следующий шаг — приемка или правки.","Открыть переписку","activity","Рекламодатель");
+  if(n===3) return isBuyer ? step("Автор готовит результат","Согласованное ТЗ доступно ниже. Уточнения можно отправить в чате.","Открыть переписку","activity","Блогер") : step("Готово к отправке?","Добавьте ссылку на результат, показатели и короткий комментарий.","Отправить результат","report","Блогер");
+  if(n===2) return isBuyer ? step("Условия подтверждены","Демонстрационный бюджет зарезервирован. Автор может добавить креатив.","Открыть переписку","activity","Блогер") : step("Подготовьте первый материал","Добавьте ссылку на креатив. После этого можно отправить итоговый результат.","Добавить креатив","materials","Блогер");
+  if(n===1) return isBuyer ? step("Подтвердите условия и демо-оплату","Это проверка сценария: реальные платежи не выполняются, деньги не списываются.","Подтвердить демо-оплату","pay","Рекламодатель") : step("Участие подтверждено","Ждем подтверждения условий и демонстрационного бюджета рекламодателем.","Открыть переписку","activity","Рекламодатель");
+  return step("Проверьте предложение","Для начала работы перейдите во входящие предложения.","Открыть предложения","invitations","Блогер");
 };
 
 const materialItem = (material) => `
-  <a class="workflow-material" href="${escapeHtml(material.url || "#")}" target="_blank" rel="noreferrer">
+  <a class="workflow-material" href="${escapeHtml(safeLink(material.url))}" target="_blank" rel="noreferrer">
     <span class="workflow-material-icon" aria-hidden="true">${icon(material.type === "link" ? "arrow" : "paperclip", { size: 18 })}</span>
     <span>
       <strong>${safe(material.title)}</strong>
@@ -150,7 +62,7 @@ const documentItem = (document) => `
     <span class="workflow-material-icon" aria-hidden="true">${icon("paperclip", { size: 18 })}</span>
     <span>
       <strong>${safe(document.type)}</strong>
-      <small>${safe(document.status)} · ${safe(document.date)}</small>
+      <small>${safe(document.status)}</small>
     </span>
   </button>
 `;
@@ -168,21 +80,67 @@ const feedStatus = (item) => `
     <span class="workflow-feed-icon" aria-hidden="true">${icon("check", { size: 16 })}</span>
     <div>
       <strong>${safe(item.action)}</strong>
-      <small>${safe(item.actor)} · ${safe(item.time || item.createdAt)}${item.meta ? ` · ${safe(item.meta)}` : ""}</small>
+      <small>${safe(item.actor)} · ${safe(item.time || item.createdAt)}${item.meta && !/^(?:Deal Room|deal-|msg-)/i.test(item.meta) ? ` · ${safe(item.meta)}` : ""}</small>
     </div>
   </article>
 `;
 
-const feedMessage = (message) => `
-  <article class="workflow-feed-item message ${message.mine ? "mine" : ""}">
-    <span class="workflow-feed-icon" aria-hidden="true">${message.mine ? "Вы" : "чат"}</span>
+const feedMessage = (message,deal) => `
+  <a class="workflow-feed-item" href="#/chat/${escapeHtml(deal.chatId)}">
+    <span class="workflow-feed-icon">${icon("chat",{size:16})}</span>
     <div>
-      <strong>${safe(message.author || "Сообщение")}</strong>
+      <strong>${message.system?"vbloge":mine(message)?"Вы":permissionService.isBuyer()?safe(deal.blogger.displayName || deal.blogger.name):safe(deal.campaign.brand)}</strong>
       <p>${safe(message.text)}</p>
-      <small>${safe(message.time || "")}</small>
+      <small>${safe(message.time,"")}</small>
     </div>
-  </article>
+  </a>
 `;
+
+function fileStrip(files) {
+  const photos=files.filter(f=>photoSource(f));
+  return `${photos.length?`<div class="shared-grid">${photos.map((f,i)=>`
+    <button type="button" data-work-photo="${i}" aria-label="Открыть фото ${i+1}">
+      <img src="${photoSource(f,320)}" loading="lazy" alt="${safe(f.title,"Фото из чата")}">
+    </button>`).join("")}</div>`:""}
+    ${files.filter(f=>safeLink(f.url)).map(materialItem).join("")}`;
+}
+
+function bindPreviews(room) {
+  const viewer=document.querySelector("#work-preview");
+  if (!viewer) return;
+  const text=viewer.querySelector("pre"), frame=viewer.querySelector("[data-work-image]");
+  const download=viewer.querySelector("[download]");
+  const photos=conversationFiles(room.deal.chat).filter(f=>photoSource(f));
+  viewer.addEventListener("close",()=>{
+    if(download.href.startsWith("blob:")) URL.revokeObjectURL(download.href);
+    download.removeAttribute("href");
+    frame.replaceChildren();
+  });
+  document.querySelectorAll("[data-work-photo],[data-document-id]").forEach(button=>{
+    button.onclick=()=>{
+      const record=room.documents.find(doc=>doc.id===button.dataset.documentId);
+      const photo=photos[button.dataset.workPhoto];
+      text.hidden=!record;
+      frame.hidden=!photo;
+      viewer.querySelector("h2").textContent=record?.type || photo?.title || "Фото из чата";
+      if (record) {
+        const preview=documentService.preview(record,room);
+        text.textContent=preview.split("\n").slice(1).join("\n");
+        download.href=URL.createObjectURL(new Blob([preview],{type:"text/plain;charset=utf-8"}));
+        download.download=record.type+".txt";
+      } else {
+        const image=new Image();
+        frame.replaceChildren(image);
+        image.alt=photo.title || "Фото";
+        image.src=photoSource(photo,960);
+        download.href=image.src;
+        download.download="vbloge-"+(photo.sample || "photo");
+      }
+      viewer.showModal();
+      text.scrollTop=0;
+    };
+  });
+}
 
 const briefLine = (label, value) => `
   <div class="workflow-brief-line">
@@ -197,7 +155,7 @@ const reviewList = (reviews) =>
         .map(
           (review) => `
             <div class="workflow-review">
-              <strong>${escapeHtml(review.rating)}/5 · ${safe(review.fromRole)}</strong>
+              <strong>${escapeHtml(review.rating)}/5 · ${review.fromRole === "buyer" ? "Рекламодатель" : "Блогер"}</strong>
               <small>${safe(review.comment)} · ${(review.tags || []).map(escapeHtml).join(", ")}</small>
             </div>
           `,
@@ -209,9 +167,9 @@ export const dealDetailView = {
   title: "Сделка",
   render({ params }) {
     const room = dealRoomService.get(params.id);
-    if (!room) return emptyState("Сделка не найдена.");
+    if (!room || !permissionService.canReplyChat(room.deal)) return emptyState("Сделка не найдена.");
 
-    const { deal, escrow, report, brief, currentStageIndex, materials, documents, activity, suggestions, messages } = room;
+    const { deal, escrow, report, brief, currentStageIndex, documents, activity, suggestions, messages } = room;
     const isBuyer = permissionService.isBuyer();
     const roleLabel = permissionService.label();
     const canPay = permissionService.canPay(deal);
@@ -226,6 +184,7 @@ export const dealDetailView = {
     const step = primaryStep({ deal, report, isBuyer, canPay, canApprove, canUploadMaterials, canUploadReport, canReview, canWithdraw });
     const timer = countdown(deal);
     const tone = statusTone(deal, report, escrow);
+    const paymentLabel = deal.stageIndex >= 6 ? "Выплачено" : escrow.frozen > 0 ? "В резерве" : "Ожидается";
     const effectiveStageIndex = Number.isFinite(Number(currentStageIndex)) ? Number(currentStageIndex) : Number(deal.stageIndex || 0);
     const compactTimeline = workflowStages.map((stage) => ({
       title: stage.title,
@@ -237,7 +196,7 @@ export const dealDetailView = {
     }));
     const dealReviews = reviewService.listForDeal(deal.id);
     const feed = [
-      ...activity.slice(0, 3).map((item) => ({ type: "event", item })),
+      ...activity.filter(item=>item.stage!=="чат" && !["a1","a2","a3"].some(key=>item.id===deal.id+"-"+key)).slice(0, 3).map((item) => ({ type: "event", item })),
       ...messages.slice(-2).map((item) => ({ type: "message", item })),
     ];
 
@@ -246,23 +205,21 @@ export const dealDetailView = {
         <section class="workflow-hero workflow-card tone-${tone}">
           <div class="workflow-hero-toolbar">
             <span class="role-chip">${escapeHtml(roleLabel)}</span>
+            ${getState().demoMode ? `<button class="switch-party" type="button" data-demo-person="${isBuyer?escapeHtml(deal.bloggerId):"buyer"}">${icon("swap",{size:15})}Войти как ${isBuyer?"блогер":"закупщик"}</button>`:""}
             <a class="icon-button" href="#/ai-manager/${deal.campaign.id}" aria-label="Открыть план кампании">${icon("ai", { size: 18 })}</a>
           </div>
           <div class="workflow-hero-content">
-            ${campaignThumbnail({ campaign: deal.campaign, className: "workflow-hero-media", loading: "eager" })}
+            <a href="#/campaigns/${deal.campaign.id}" aria-label="Кампания">${campaignThumbnail({ campaign: deal.campaign, className: "workflow-hero-media", loading: "eager" })}</a>
             <div class="workflow-hero-main">
-              <h1>${safe(deal.campaign.title)}</h1>
-              <p>${profileAvatar({ person: deal.blogger, size: "xs", online: true })}${safe(deal.blogger.name)} · ${safe(deal.deliverable)}</p>
-              <div class="workflow-badges">
-                ${statusBadge(deal.status)}
-                <span class="status ${tone}">${escapeHtml(step.owner)}</span>
-              </div>
+              <h1><a href="#/campaigns/${deal.campaign.id}">${safe(deal.campaign.title)}</a></h1>
+              <a class="workflow-author" href="#/bloggers/${deal.blogger.id}">${profileAvatar({ person: deal.blogger, size: "xs" })}${safe(deal.blogger.displayName || deal.blogger.name)}${icon("chevron",{size:15})}</a>
+              <div class="workflow-badges">${statusBadge(deal.status)}</div>
             </div>
           </div>
           <div class="workflow-hero-facts">
-            <div><span>Дедлайн</span><strong>${safe(deal.due || deal.campaign.deadline)}</strong></div>
+            <div><span>Дедлайн</span><strong>${safe(formatDate(deal.due || deal.campaign.deadline))}</strong></div>
             <div><span>Стоимость</span><strong>${money(deal.amount)}</strong></div>
-            <div><span>Оплата</span><strong>${safe(escrow.paymentStatus)}</strong></div>
+            <div><span>Оплата · демо</span><strong>${safe(paymentLabel)}</strong></div>
           </div>
         </section>
 
@@ -285,10 +242,10 @@ export const dealDetailView = {
           <span class="assistant-orb" aria-hidden="true">${icon("ai", { size: 19 })}</span>
           <div>
             <small>Подсказка</small>
-            <strong>${safe(suggestions.important)}</strong>
-            <span>${safe(suggestions.nextBestStep)}</span>
+            <strong>${isBuyer?"Бриф и сценарий":"План съёмки"}</strong>
+            <span>${safe(deal.stageIndex>=6?"Сохраните отчёт и примеры работ в материалах сделки.":deal.stageIndex===4?"Сверьте ссылку, охват и условия размещения перед приёмкой.":"Согласуйте в чате первый кадр и текст перед публикацией.")}</span>
           </div>
-          <button class="icon-button" type="button" id="ai-generate-message" aria-label="Составить сообщение">${icon("chat", { size: 18 })}</button>
+          <a class="icon-button" href="#/ai" data-ai-campaign="${escapeHtml(deal.campaignId)}" data-ai-mode="${isBuyer ? "brief" : "integration"}" aria-label="Открыть помощник по интеграции">${icon("arrow", { size: 18 })}</a>
         </section>
 
         <section class="workflow-feed workflow-card" id="workflow-activity">
@@ -300,7 +257,7 @@ export const dealDetailView = {
             <a href="#/chat/${deal.chatId}">Полный чат</a>
           </div>
           <div class="workflow-feed-list">
-            ${feed.map((entry) => (entry.type === "message" ? feedMessage(entry.item) : feedStatus(entry.item))).join("")}
+            ${feed.map((entry) => (entry.type === "message" ? feedMessage(entry.item,deal) : feedStatus(entry.item))).join("")}
           </div>
           <form class="workflow-message-form" id="deal-message-form">
             <input name="message" placeholder="Написать в сделку" required />
@@ -312,36 +269,45 @@ export const dealDetailView = {
           <div class="workflow-section-head">
             <div>
               <span class="workflow-kicker">Материалы</span>
-              <h2>Все файлы и ссылки</h2>
+              <h2>Файлы и ссылки</h2>
             </div>
             ${statusBadge(report.reviewStatus)}
           </div>
           <div class="workflow-material-grid">
-            ${materialItem({ title: "Техническое задание", type: "file", url: `#/campaigns/${deal.campaign.id}`, comment: brief?.task || deal.campaign.goal })}
-            ${materials.map(materialItem).join("")}
-            ${documents.map(documentItem).join("")}
+            ${documentItem(documents[0])}
+            ${fileStrip(conversationFiles(deal.chat))}
+            <details class="workflow-details"><summary>Документы · демо</summary>
+              ${documents.slice(1).map(documentItem).join("")}
+            </details>
           </div>
-          <details class="workflow-details">
+          <dialog id="work-preview" aria-labelledby="work-preview-title">
+            <header class="section-title"><h2 id="work-preview-title"></h2><form method="dialog"><button class="icon-button" aria-label="Закрыть">${icon("close")}</button></form></header>
+            <div data-work-image></div><pre hidden></pre>
+            <a class="btn secondary" download>Скачать</a>
+          </dialog>
+          ${canUploadMaterials ? `<details class="workflow-details" id="add-work">
             <summary>Добавить материал</summary>
             <form class="form material-form" id="material-form">
               <div class="field"><label>Название</label><input name="title" placeholder="Креатив, ссылка или файл" required /></div>
-              <div class="field"><label>URL / файл</label><input name="url" placeholder="https://..." required /></div>
+              <div class="field"><label>Ссылка на материал</label><input type="url" pattern="https?://.*" name="url" placeholder="https://..." required /></div>
               <div class="field"><label>Комментарий</label><input name="comment" placeholder="Что важно учесть" /></div>
               <button class="btn secondary" type="submit" ${permissionService.disabledAttr(canUploadMaterials)}>Сохранить материал</button>
+              <p role="alert"></p>
             </form>
-          </details>
+          </details>` : `<a class="text-link" href="#/chat/${deal.chatId}">Перейти к обсуждению ${icon("arrow",{size:16})}</a>`}
         </section>
 
         <details class="workflow-card workflow-collapsible">
-          <summary>ТЗ</summary>
+          <summary>Согласованные условия и ТЗ</summary>
           <div class="workflow-section-head">
             <div><h2>Коротко по заданию</h2></div>
             <a href="#/campaigns/${deal.campaign.id}">Кампания</a>
           </div>
           <div class="workflow-brief-grid">
-            ${briefLine("Цель", brief?.task || deal.campaign.goal)}
+            ${briefLine("Формат", deal.terms?.format || deal.campaign.platform)}
+            ${briefLine("Цель", deal.terms?.brief || deal.deliverable || brief?.task || deal.campaign.goal)}
             ${briefLine("Сценарий", brief?.scenario)}
-            ${briefLine("CTA", brief?.cta)}
+            ${briefLine("Призыв к действию", brief?.cta)}
             ${briefLine("KPI", brief?.kpi)}
             ${briefLine("Ограничения", brief?.restrictions)}
             ${briefLine("Формат отчета", brief?.report)}
@@ -349,13 +315,13 @@ export const dealDetailView = {
         </details>
 
         <details class="workflow-card workflow-collapsible" id="workflow-report">
-          <summary>Отчет</summary>
+          <summary>Отчёт</summary>
           <div class="workflow-section-head">
             <div><h2>Публикация и метрики</h2></div>
             ${statusBadge(report.reviewStatus)}
           </div>
           <form class="form workflow-report-form" id="deal-report-form">
-            <div class="field"><label>Ссылка на публикацию</label><input name="publicationUrl" value="${safe(report.publicationUrl, "")}" placeholder="https://..." /></div>
+            <div class="field"><label>Ссылка на публикацию</label><input type="url" required pattern="https?://.*" name="publicationUrl" value="${safe(report.publicationUrl, "")}" placeholder="https://..." /></div>
             <div class="workflow-report-grid">
               <div class="field"><label>Охват</label><input name="reach" value="${safe(report.reach, "")}" placeholder="420 000" /></div>
               <div class="field"><label>Просмотры</label><input name="views" value="${safe(report.views, "")}" placeholder="610 000" /></div>
@@ -375,20 +341,20 @@ export const dealDetailView = {
           <summary>Участники</summary>
           <div class="workflow-participants">
             ${participant({ label: "Закупщик", name: "Анна Морозова", meta: deal.campaign.brand, href: "#/company", person: { id: "anna-morozova", name: "Анна Морозова" }, online: true })}
-            ${participant({ label: "Блогер", name: deal.blogger.name, meta: `${deal.blogger.category || "Автор"} · ${deal.blogger.engagement || ""}`, href: `#/bloggers/${deal.blogger.id}`, person: deal.blogger, online: true })}
-            ${participant({ label: "AI", name: "Помощник", meta: "следит за рисками и сроками", href: "#/ai", person: { id: "vbloge-ai", name: "AI" } })}
+            ${participant({ label: "Блогер", name: deal.blogger.displayName || deal.blogger.name, meta: `${deal.blogger.category || "Автор"} · ${deal.blogger.engagement || ""}`, href: `#/bloggers/${deal.blogger.id}`, person: deal.blogger, online: true })}
+
           </div>
         </details>
 
         <details class="workflow-card workflow-finance workflow-collapsible">
           <summary>Оплата</summary>
           <div class="workflow-section-head">
-            <div><h2>Безопасная оплата</h2></div>
-            ${statusBadge(escrow.paymentStatus)}
+            <div><h2>Демонстрационная оплата</h2><p class="demo-payment-note">Демо: платежный провайдер не подключен, деньги не списываются и не переводятся.</p></div>
+            ${statusBadge(paymentLabel)}
           </div>
           <div class="escrow-premium-widget" aria-hidden="true">
             <span class="escrow-object"><i></i><i></i><b>₽</b></span>
-            <span><small>Средства защищены</small><strong>${money(escrow.frozen || escrow.amount)}</strong></span>
+            <span><small>Демонстрационный резерв</small><strong>${money(escrow.frozen || escrow.amount)}</strong></span>
           </div>
           <div class="workflow-finance-grid">
             <div><span>Сумма</span><strong>${money(escrow.amount)}</strong></div>
@@ -416,7 +382,7 @@ export const dealDetailView = {
                 <option value="1">1 · плохо</option>
               </select>
             </div>
-            <div class="field"><label for="deal-review">Комментарий</label><textarea id="deal-review" name="review">${safe(deal.review, "")}</textarea></div>
+            <div class="field"><label for="deal-review">Комментарий</label><textarea required id="deal-review" name="review">${safe(deal.review, "")}</textarea></div>
             <div class="field"><label for="deal-review-tags">Теги</label><input id="deal-review-tags" name="tags" value="${isBuyer ? "быстро отвечает, качественный контент, соблюдает сроки" : "четкое ТЗ, быстрая оплата, профессионально"}" /></div>
             <button class="btn secondary" type="submit" ${permissionService.disabledAttr(canReview)}>Сохранить отзыв</button>
             <div class="workflow-reviews">${reviewList(dealReviews)}</div>
@@ -427,14 +393,43 @@ export const dealDetailView = {
   },
 
   mount({ params, router }) {
-    const reload = () => router.replace(`/deals/${params.id}`);
-    const scrollTo = (selector) => document.querySelector(selector)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (!document.querySelector(".workflow-screen")) return;
+    const room=dealRoomService.get(params.id);
+    bindPreviews(room);
+    if (!permissionService.canUploadReport(room.deal)) {
+      document.querySelectorAll("#deal-report-form input,#deal-report-form textarea").forEach(field=>field.readOnly=true);
+    }
+    if (!permissionService.canLeaveReview(room.deal)) {
+      document.querySelectorAll("#review-form input,#review-form textarea,#review-form select").forEach(field=>field.disabled=true);
+    }
+    const reload = (message="Действие сохранено. Следующий шаг обновлен.") => {sessionStorage.setItem("vbloge.dealFeedback",message);router.replace(`/deals/${params.id}`);};
+    const feedback=sessionStorage.getItem("vbloge.dealFeedback");
+    if(feedback){sessionStorage.removeItem("vbloge.dealFeedback");const toast=document.createElement("div");toast.className="deal-confirmation";toast.setAttribute("role","status");toast.textContent=feedback;document.body.append(toast);setTimeout(()=>toast.remove(),2600);}
+    const scrollTo = (selector) => {
+      const target = document.querySelector(selector);
+      if (!target) return;
+      if(selector === "#workflow-materials") return scrollTo("#add-work");
+      let parent = target;
+      while(parent) { if(parent.tagName === "DETAILS") parent.open = true; parent = parent.parentElement; }
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      target.querySelector("input, textarea")?.focus({preventScroll:true});
+    };
 
     document.querySelector("[data-primary-action]")?.addEventListener("click", (event) => {
       const action = event.currentTarget.dataset.primaryAction;
+      if(action==="release"){escrowService.release(params.id);reload("Демо-сделка завершена. Теперь можно оставить отзыв.");return;}
+      if(action==="invitations"){router.go("/invitations");return;}
       if (action === "pay") {
-        escrowService.pay(params.id);
-        reload();
+        try {
+          escrowService.pay(params.id);
+          reload("Средства зарезервированы. Можно начать работу.");
+        } catch(error) {
+          const link=document.createElement("a");
+          link.href="#/wallet";
+          link.className="btn secondary";
+          link.textContent=error.message;
+          event.currentTarget.replaceWith(link);
+        }
         return;
       }
       if (action === "approve-report") {
@@ -457,7 +452,8 @@ export const dealDetailView = {
       if (action === "materials") scrollTo("#workflow-materials");
       if (action === "report") scrollTo("#workflow-report");
       if (action === "review") scrollTo("#review-form");
-      if (action === "activity") scrollTo("#workflow-activity");
+      if (action === "activity") router.go("/chat/"+room.deal.chatId);
+      if (action === "history") scrollTo("#workflow-activity");
     });
 
     document.querySelectorAll("[data-escrow-action]").forEach((button) => {
@@ -475,6 +471,10 @@ export const dealDetailView = {
       event.preventDefault();
       if (!permissionService.canUploadMaterials(dealRoomService.get(params.id)?.deal)) return;
       const form = event.currentTarget;
+      if (!safeLink(form.elements.url.value)) {
+        form.querySelector("[role=alert]").textContent="Укажите действующую ссылку на материал.";
+        return;
+      }
       dealRoomService.addMaterial(params.id, {
         title: form.elements.title.value.trim(),
         url: form.elements.url.value.trim(),
@@ -507,19 +507,12 @@ export const dealDetailView = {
       });
     });
 
-    document.querySelectorAll("[data-document-id]").forEach((button) => {
-      button.addEventListener("click", () => {
-        documentService.touch(params.id, button.dataset.documentId);
-        reload();
-      });
-    });
-
     document.querySelector("#deal-message-form")?.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!permissionService.canReplyChat(dealRoomService.get(params.id)?.deal)) return;
       const form = event.currentTarget;
       const chatId = dealRoomService.sendQuickMessage(params.id, form.elements.message.value);
-      if (chatId) reload();
+      if (chatId) router.go("/chat/"+chatId);
     });
 
     document.querySelector("#review-form")?.addEventListener("submit", (event) => {

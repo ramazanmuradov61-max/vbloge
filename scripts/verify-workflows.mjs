@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+const cache = new Map();
+globalThis.localStorage = {getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,String(v)),removeItem:k=>cache.delete(k)};
+globalThis.sessionStorage = {...localStorage};
+const store = await import('../assets/js/store.js');
+const {demoService}=await import('../assets/js/services/demoService.js');
+const {escrowService}=await import('../assets/js/services/escrowService.js');
+const {dealRoomService}=await import('../assets/js/services/dealRoomService.js');
+const {reportService}=await import('../assets/js/services/reportService.js');
+const {reviewService}=await import('../assets/js/services/reviewService.js');
+demoService.resetInvestor({backup:false});
+let state=store.getState();
+assert.equal(state.bloggers.length,20); assert.equal(state.campaigns.length,12); assert.equal(state.deals.length,22);
+for(const deal of state.deals) {assert(state.campaigns.some(c=>c.id===deal.campaignId));assert(state.bloggers.some(b=>b.id===deal.bloggerId));assert(state.chatThreads.some(c=>c.id===deal.chatId));}
+store.setRole('buyer');
+const campaign=store.createCampaign({title:'QA: запуск продукта',budget:120000,deadline:'2026-12-01',platform:'Telegram',category:'Lifestyle',requirements:'Видео и отчет'});
+const invitation=store.createInvitation({campaignId:campaign.id,bloggerId:'mila-fresh'});
+store.setRole('blogger');
+const deal=store.acceptInvitation(invitation.id);assert.equal(store.getDeal(deal.id).stageIndex,1);
+store.setRole('buyer');escrowService.pay(deal.id);assert.equal(store.getDeal(deal.id).stageIndex,2);
+store.setRole('blogger');dealRoomService.addMaterial(deal.id,{title:'Креатив',url:'https://example.com/creative'});assert.equal(store.getDeal(deal.id).stageIndex,3);
+reportService.submit(deal.id,{publicationUrl:'https://example.com/publication',reach:'24000',views:'30000',clicks:'250',er:'5.8'});assert.equal(store.getDeal(deal.id).stageIndex,4);
+store.setRole('buyer');reportService.approve(deal.id);assert.equal(store.getDeal(deal.id).stageIndex,5);
+escrowService.release(deal.id);assert.equal(store.getDeal(deal.id).stageIndex,6);
+reviewService.add({dealId:deal.id,rating:5,comment:'Спасибо за работу',tags:[]});assert(store.getState().reviews.some(r=>r.dealId===deal.id));
+const previous=demoService.exportStore();demoService.resetInvestor();assert.equal(store.getState().deals.length,22);assert(demoService.restoreInvestorBackup());assert.equal(demoService.exportStore(),previous);
+console.log('PASS: seed relations, buyer/blogger lifecycle, creative, report, approval, payment, review, reset/restore.');

@@ -1,64 +1,61 @@
 import { analyticsService } from "../services/analyticsService.js";
-import { money, pageHeader, progressBar } from "../components/ui.js";
+import { preferences } from "../services/preferences.js";
+import { escapeHtml as e, money, pageHeader, progressBar } from "../components/ui.js";
+import { campaignThumbnail } from "../components/premium.js";
 import { icon } from "../components/icons.js";
 
-const barChart = (items) => `
-  <div class="bar-chart">
-    ${items.map((item) => `<div class="bar-row"><span>${item.label}</span><div class="bar-track"><i style="width: ${item.value}%"></i></div><strong>${item.value}%</strong></div>`).join("")}
-  </div>
-`;
+const compact = new Intl.NumberFormat("ru-RU",{notation:"compact",maximumFractionDigits:1});
+const format = n => Number(n).toLocaleString("ru-RU");
 
-const columnChart = (items) => `
-  <div class="column-chart">
-    ${items.map((item) => `<div class="column-item"><i style="height: ${item.value}%"></i><span>${item.label}</span></div>`).join("")}
-  </div>
-`;
+function reportRows(reports,metric) {
+  const sorted=[...reports].sort((a,b)=>b[metric]-a[metric]);
+  const largest=sorted[0]?.[metric] || 1;
+  return sorted.map(item=>`<a class="report-result" href="#/deals/${e(item.deal.id)}">
+    ${campaignThumbnail({campaign:item.campaign,className:"ledger-cover"})}
+    <span><strong>${e(item.campaign?.title || "Размещение")}</strong>${progressBar(100*item[metric]/largest)}</span>
+    <strong>${format(item[metric])}</strong>
+  </a>`).join("");
+}
 
 export const statsView = {
-  title: "Аналитика",
+  title:"Аналитика",
   render() {
-    const stats = analyticsService.getDashboard();
-    return `
-      <section class="page analytics-page">
-        ${pageHeader({ title: "Результаты", lead: "Что сработало и что улучшить дальше." })}
-
-        <section class="analytics-overview">
-          <div><span>Охват</span><strong>${stats.reach}</strong></div>
-          <div><span>Клики</span><strong>${stats.clicks}</strong></div>
-          <div><span>CPA</span><strong>${stats.cpa}</strong></div>
-        </section>
-
-        <section class="analytics-ai-summary">
-          <span class="assistant-orb" aria-hidden="true">${icon("ai", { size: 19 })}</span>
-          <div><small>Главный вывод</small><strong>Результат выше 82% похожих запусков</strong><p>Telegram дал лучший CPA. Следующий бюджет стоит увеличить на 15%.</p></div>
-          <a class="icon-button" href="#/campaigns" aria-label="Открыть кампании">${icon("arrow", { size: 18 })}</a>
-        </section>
-
-        <section class="product-detail-section analytics-chart-main">
-          <div class="section-title"><h2>Динамика результата</h2><span>${money(stats.totalBudget)}</span></div>
-          ${columnChart(stats.revenue)}
-        </section>
-
-        <details class="product-disclosure">
-          <summary><span><strong>Каналы и воронка</strong><small>Где кампания сработала лучше</small></span>${icon("chevron", { size: 18 })}</summary>
-          <div class="disclosure-content analytics-details-grid">
-            <section><h2>Каналы</h2>${barChart(stats.channels)}</section>
-            <section><h2>Воронка</h2><div class="list">${stats.funnel.map((item) => `<div><div class="list-item"><span>${item.label}</span><strong>${item.value}%</strong></div>${progressBar(item.value)}</div>`).join("")}</div></section>
-          </div>
-        </details>
-
-        <details class="product-disclosure">
-          <summary><span><strong>Ключевые показатели</strong><small>Сделки, бюджет и конверсия</small></span>${icon("chevron", { size: 18 })}</summary>
-          <div class="disclosure-content analytics-metrics-grid">
-            <div><span>Среднее время сделки</span><strong>${stats.averageDealTime} дн.</strong></div>
-            <div><span>Средний бюджет</span><strong>${money(stats.averageBudget)}</strong></div>
-            <div><span>Средний рейтинг</span><strong>${stats.averageRating || "—"}</strong></div>
-            <div><span>Конверсия приглашений</span><strong>${stats.invitationConversion}%</strong></div>
-            <div><span>Успешные сделки</span><strong>${stats.successfulDeals}</strong></div>
-            <div><span>Завершение</span><strong>${stats.completionRate}%</strong></div>
-          </div>
-        </details>
+    const stats=analyticsService.getDashboard();
+    const top=stats.reports[0];
+    const numbers=[["reach","Охват"],["views","Просмотры"],["clicks","Клики"]];
+    const summary=[
+      ["В работе",stats.activeDeals],["Завершено",stats.successfulDeals],
+      ["Общий бюджет",money(stats.totalBudget)],["Средняя сумма",money(stats.averageBudget)],
+      ["Средний рейтинг",stats.averageRating || "—"],["Принято приглашений",stats.invitationConversion+"%"],
+    ];
+    return `<section class="page analytics-page">
+      ${pageHeader({title:"Результаты",lead:"Демо · по отчётам авторов"})}
+      ${preferences().notifications?.[2]?`<a class="compact-card" href="#/calendar"><span><strong>Ближайшие 7 дней</strong><small>Публикации по сделкам · ${stats.upcoming}</small></span>${icon("calendar")}</a>`:""}
+      ${top?`<section class="analytics-overview">
+        ${numbers.map(([key,title])=>`<button data-report-metric="${key}" aria-pressed="${key==="reach"}"><span>${title}</span><strong>${compact.format(stats[key])}</strong></button>`).join("")}
       </section>
-    `;
+      <section class="analytics-ai-summary">
+        ${campaignThumbnail({campaign:top.campaign,className:"analysis-photo",loading:"eager"})}
+        <div><small>${top.reach?"Самый большой охват":"Последний отчёт"}</small><strong>${e(top.campaign?.title || "Размещение")}</strong>
+        <p>${top.reach?`${format(top.reach)} из ${format(stats.reach)} контактов по всем размещениям`:"Автор не указал охват"}</p></div>
+        <a class="icon-button" href="#/deals/${e(top.deal.id)}" aria-label="Открыть сделку">${icon("arrow")}</a>
+      </section>
+      <section class="product-section">
+        <div class="section-title"><h2>Размещения</h2><span class="meta" data-report-label>Охват</span></div>
+        <div data-report-rows>${reportRows(stats.reports,"reach")}</div>
+        <p class="meta">Сумма по отчётам. Аудитории могут пересекаться.</p>
+      </section>`:`<a class="compact-card" href="#/deals"><span><strong>Пока нет отчётов</strong><small>После публикации добавьте показатели в сделке.</small></span>${icon("arrow")}</a>`}
+      <section class="product-section">
+        <div class="section-title"><h2>Сделки</h2><a href="#/deals">Все</a></div>
+        <div class="analytics-metrics-grid">${summary.map(([key,value])=>`<div><span>${e(key)}</span><strong>${e(value)}</strong></div>`).join("")}</div>
+      </section></section>`;
+  },
+  mount() {
+    const controls=document.querySelectorAll("[data-report-metric]");
+    controls.forEach(button=>button.onclick=()=>{
+      controls.forEach(b=>b.setAttribute("aria-pressed",String(b===button)));
+      document.querySelector("[data-report-label]").textContent=button.querySelector("span").textContent;
+      document.querySelector("[data-report-rows]").innerHTML=reportRows(analyticsService.getDashboard().reports,button.dataset.reportMetric);
+    });
   },
 };
