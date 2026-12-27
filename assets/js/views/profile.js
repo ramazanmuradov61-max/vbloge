@@ -1,8 +1,11 @@
+import { demoCreatorId, getBlogger, getDealsForBlogger, getState, setRole } from "../store.js";
+import { profileEditor, workEditor, bindProfileEditor } from "../components/profileEditor.js";
+import { sampleWorks } from "../services/studioService.js";
+import { roleSwitcher, profileHeader } from "../components/product.js";
 import { analyticsService } from "../services/analyticsService.js";
 import { companyService } from "../services/companyService.js";
 import { reviewService } from "../services/reviewService.js";
 import { scoreService } from "../services/scoreService.js";
-import { getBlogger, getDealsForBlogger, getState, setRole } from "../store.js";
 import { escapeHtml, money, pageHeader, statusBadge } from "../components/ui.js";
 import { icon } from "../components/icons.js";
 import { campaignThumbnail, portfolioCard, profileAvatar } from "../components/premium.js";
@@ -19,12 +22,11 @@ export const profileView = {
   render() {
     const { currentRole, user } = getState();
     const isBlogger = currentRole === "blogger";
-    const blogger = getBlogger("mila-fresh");
+    const blogger = getBlogger(demoCreatorId);
     const bloggerChannels = Array.isArray(blogger?.channels) ? blogger.channels : [];
-    const bloggerCalendar = Array.isArray(blogger?.calendar) ? blogger.calendar : [];
-    const bloggerPortfolio = Array.isArray(blogger?.portfolio) ? blogger.portfolio : [];
-    const bloggerDeals = getDealsForBlogger("mila-fresh");
-    const bloggerReviews = reviewService.listForTarget("mila-fresh");
+    const bloggerPortfolio = [...(blogger.uploads || []), ...(blogger?.isDemo ? sampleWorks(blogger) : (blogger?.portfolio || []).map(title=>({title})))];
+    const bloggerDeals = getDealsForBlogger(demoCreatorId);
+    const bloggerReviews = reviewService.listForTarget(demoCreatorId);
     const bloggerScore = scoreService.getBloggerScore(blogger);
     const completionRate = bloggerDeals.length ? Math.round((bloggerDeals.filter((deal) => deal.stageIndex >= 6).length / bloggerDeals.length) * 100) : 0;
     const company = companyService.current();
@@ -33,7 +35,7 @@ export const profileView = {
 
     const overviewContent = isBlogger
       ? `
-          <p class="lead">${escapeHtml(blogger.audienceProfile)}</p>
+          <p class="lead">${escapeHtml(blogger.tone)}</p><p class="meta">${escapeHtml(blogger.audienceProfile)}</p>
           <div class="button-row">${[blogger.category, ...bloggerChannels].filter(Boolean).map((item) => `<span class="status blue">${escapeHtml(item)}</span>`).join("")}</div>
           <div class="profile-secondary-metrics">
             <div><span>CPM</span><strong>${escapeHtml(blogger.cpm)}</strong></div>
@@ -46,7 +48,7 @@ export const profileView = {
           <div class="profile-secondary-metrics">
             <div><span>Финансы</span><strong>${escapeHtml(company.company.financeStatus)}</strong></div>
             <div><span>Команда</span><strong>${company.members.length}</strong></div>
-            <div><span>Успешно</span><strong>${analytics.successfulDeals} сделок</strong></div>
+            <div><span>Успешно</span><strong>${analytics.successfulDeals}</strong></div>
           </div>
         `;
 
@@ -72,49 +74,29 @@ export const profileView = {
       <section class="page profile-page">
         ${pageHeader({
           title: "Профиль",
-          lead: isBlogger ? "Как вас видят бренды." : "Компания, команда и рабочие данные.",
-          actions: `<a class="btn" href="#/settings">${icon("edit", { size: 17 })}<span>Редактировать</span></a>`,
+          lead: isBlogger ? "Как вас видят бренды." : "Компания и команда",
+          actions: `<button type="button" class="icon-button" aria-label="Редактировать профиль" data-profile-edit>${icon("edit")}</button><a class="icon-button" href="#/settings" aria-label="Настройки">${icon("settings")}</a>`,
         })}
 
-        <div class="role-switcher profile-role-switcher" aria-label="Переключатель роли">
-          <button class="${currentRole === "buyer" ? "active" : ""}" type="button" data-role-switch="buyer">Закупщик</button>
-          <button class="${currentRole === "blogger" ? "active" : ""}" type="button" data-role-switch="blogger">Блогер</button>
-        </div>
+        ${profileEditor(blogger,company.company)}
+        ${roleSwitcher(currentRole)}
 
-        <section class="profile-identity">
-          <div class="profile-identity-head">
-            ${profileAvatar({ person: isBlogger ? blogger : { id: "anna-morozova", name: user.name }, name: isBlogger ? blogger.name : company.company.name, size: "xl", verified: true, online: true, loading: "eager" })}
-            <span><h1>${escapeHtml(isBlogger ? blogger.name : company.company.name)}</h1><small>${escapeHtml(roleLabel)} · ${escapeHtml(isBlogger ? blogger.city : user.company)}</small></span>
-            ${statusBadge(isBlogger ? blogger.status : `Рейтинг ${company.rating}`)}
-          </div>
-          <div class="profile-key-metrics">
-            ${isBlogger
-              ? `
-                  <div><span>AI Score</span><strong>${bloggerScore.score}</strong></div>
-                  <div><span>ER</span><strong>${escapeHtml(blogger.engagement)}</strong></div>
-                  <div><span>Охват</span><strong>${escapeHtml(blogger.avgReach)}</strong></div>
-                  <div><span>Рейтинг</span><strong>${reviewService.averageRating("mila-fresh") || "4.9"}</strong></div>
-                `
-              : `
-                  <div><span>Рейтинг</span><strong>${company.rating}</strong></div>
-                  <div><span>Кампании</span><strong>${company.campaigns.length}</strong></div>
-                  <div><span>Бюджет</span><strong>${money(analytics.totalBudget)}</strong></div>
-                  <div><span>Сделки</span><strong>${analytics.successfulDeals}</strong></div>
-                `}
-          </div>
-        </section>
+        ${profileHeader({companyIdentity:!isBlogger,person:isBlogger?blogger:{id:"anna-morozova",name:user.name},name:isBlogger?(blogger.displayName||blogger.name):company.company.name,subtitle:isBlogger?blogger.city:user.name,rating:isBlogger?blogger.status:`Рейтинг ${company.rating}`,metrics:isBlogger?[{label:"AI Score",value:bloggerScore.score},{label:"ER",value:blogger.engagement},{label:"Охват",value:blogger.avgReach},{label:"Рейтинг",value:reviewService.averageRating(demoCreatorId)||"—"}]:[{label:"Кампании",value:company.campaigns.length},{label:"Бюджет",value:money(analytics.totalBudget)},{label:"Сделки",value:analytics.dealsCount}]})}
 
+        <a class="compact-card" href="#/ai"><span><strong>${isBlogger ? "Помощник по интеграциям" : "Брифы и сценарии"}</strong><small>${isBlogger ? "Подача, согласование и ответы на вопросы" : "Подготовить задачу для автора"}</small></span>${icon("arrow",{size:18})}</a>
         ${disclosure({ title: isBlogger ? "О профиле" : "О компании", meta: isBlogger ? "Аудитория и направления" : "Описание и финансы", content: overviewContent, open: true })}
-        ${isBlogger ? disclosure({ title: "Портфолио", meta: `${bloggerPortfolio.length} кейса`, content: `<div class="grid cols-3 portfolio-grid">${bloggerPortfolio.map((item, index) => portfolioCard({ title: item, meta: ["120 тыс. просмотров", "85 тыс. просмотров", "95 тыс. просмотров"][index % 3], imageKey: ["summer-fragrance", "nike-sneakers", "app-launch"][index % 3], href: "#/profile" })).join("")}</div>` }) : ""}
+        ${isBlogger ? disclosure({ title: "Портфолио", open:true, meta: `Работы · ${bloggerPortfolio.length}`, content: `${workEditor(blogger)}<div class="grid cols-3 portfolio-grid">${bloggerPortfolio.map(work => portfolioCard({...work,href:"#/profile"})).join("")}</div>` }) : ""}
         ${disclosure({ title: isBlogger ? "Сделки" : "Кампании", meta: isBlogger ? `${bloggerDeals.length} в истории` : `${company.campaigns.length} активных`, content: workContent })}
+        <div class="profile-tools">${[["wallet","Кошелёк","wallet"],["calendar","Календарь","calendar"],["stats","Аналитика","analytics"],["favorites","Избранное","favorite"]].map(([href,title,key])=>`<a href="#/${href}">${icon(key)}${title}${icon("chevron",{size:15})}</a>`).join("")}</div>
         ${disclosure({ title: "Отзывы", meta: isBlogger ? `${bloggerReviews.length} последних` : `${company.reviews.length} последних`, content: reviewsContent })}
         ${isBlogger
-          ? disclosure({ title: "Календарь", meta: `${bloggerCalendar.length} ближайшие даты`, content: `<div class="stack-list">${bloggerCalendar.map((event) => `<div class="mobile-list-card"><span><strong>${escapeHtml(event)}</strong></span>${statusBadge("Запланировано")}</div>`).join("")}</div>` })
+          ? disclosure({ title: "Календарь", meta: "Сроки и доступность", content: `<a class="btn secondary" href="#/calendar">Открыть календарь</a>` })
           : disclosure({ title: "Команда", meta: `${company.members.length} сотрудника`, content: `<div class="stack-list">${company.members.map((member) => `<div class="compact-card"><span><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.role)}</small></span></div>`).join("")}</div>` })}
       </section>
     `;
   },
   mount({ router }) {
+    bindProfileEditor(router);
     document.querySelectorAll("[data-role-switch]").forEach((button) => {
       button.addEventListener("click", () => {
         const role = button.dataset.roleSwitch;

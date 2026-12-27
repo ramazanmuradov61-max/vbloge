@@ -5,8 +5,10 @@
   "description": "Mobile operating system for influencer marketing workflows.",
   "type": "module",
   "scripts": {
-    "build": "echo \"Static app: no build step\"",
-    "dev": "powershell -ExecutionPolicy Bypass -File ./dev-server.ps1 -Port 5174",
-    "start": "powershell -ExecutionPolicy Bypass -File ./dev-server.ps1 -Port 5174"
+    "build": "node scripts/check.mjs && node scripts/package-site.mjs",
+    "dev": "python3 -m http.server 5174",
+    "start": "python3 -m http.server 5174",
+    "check": "node scripts/check.mjs",
+    "test": "node scripts/verify-workflows.mjs && node scripts/verify-ai-drafts.mjs && node scripts/verify-rendered-routes.mjs && node scripts/verify-release.mjs && node scripts/verify-marketplace.mjs && node scripts/verify-studio.mjs"
   }
 }

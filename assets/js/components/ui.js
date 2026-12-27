@@ -8,6 +8,10 @@ export const escapeHtml = (value = "") =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 
+export const productText = (value) => String(value ?? "")
+  .replace(/Public Demo/gi,"Готовый сценарий")
+  .replace(/(^|[^\p{L}])РК(?=$|[^\p{L}])/gu,"$1кампания");
+
 export const money = (value) =>
   new Intl.NumberFormat("ru-RU", {
     style: "currency",
@@ -47,7 +51,8 @@ export const humanStatus = (status = "") => STATUS_LABELS[status] || status;
 export const statusColor = (status = "") => {
   const value = `${status} ${humanStatus(status)}`;
   if (/отклон|правк|ошиб|проблем|declined|revision|danger|error/i.test(value)) return "rose";
-  if (/провер|актив|опла|зачис|подпис|заверш|принят|утверж|опублик|reviewed|accepted|прочит|готов|success/i.test(value)) return "green";
+  if (/ожида|на проверке|не отправлен|не оплачен|отч[её]т отправлен/i.test(value)) return "amber";
+  if (/рейтинг|провер|актив|опла|зачис|подпис|заверш|принят|утверж|опублик|reviewed|accepted|прочит|готов|success/i.test(value)) return "green";
   if (/подбор|соглас|бриф|escrow|защищ|работ|анализ|приглашение отправлено|in progress|invitation sent/i.test(value)) return "blue";
   if (/ожида|резерв|ответ|сценар|pending|нов|loading|report submitted/i.test(value)) return "amber";
   if (/чернов|draft/i.test(value)) return "gray";
@@ -258,3 +263,5 @@ export const skeletonState = (lines = 3) => `
     ${Array.from({ length: lines }, (_, index) => `<span class="skeleton-line ${index === 0 ? "wide" : ""}"></span>`).join("")}
   </div>
 `;
+
+export const formatDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || "") ? new Date(`${value}T12:00:00`).toLocaleDateString("ru-RU",{day:"numeric",month:"short"}) : value || "Без срока";

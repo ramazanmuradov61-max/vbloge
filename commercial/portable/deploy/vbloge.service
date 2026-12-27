@@ -1,0 +1,22 @@
+[Unit]
+Description=vbloge API and reminder scheduler
+After=network-online.target
+
+[Service]
+User=vbloge
+Group=vbloge
+WorkingDirectory=/opt/vbloge/commercial
+EnvironmentFile=/etc/vbloge.env
+ExecStart=/usr/bin/node portable/server.js
+Restart=on-failure
+RestartSec=5
+StateDirectory=vbloge
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

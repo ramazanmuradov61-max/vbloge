@@ -1,3 +1,5 @@
+import { marketFields, capacity, bookable, eligible, activeApplication, channelsOf, today } from "./services/marketRules.js";
+import { placementPolicy } from "./services/placementPolicy.js";
 import {
   aiHistory,
   bloggers,
@@ -112,6 +114,7 @@ const initialProductData = {
 
 const createInitialState = () => ({
   version: STORE_VERSION,
+  applications: [],
   demoMode: false,
   currentRole: localStorage.getItem(ROLE_KEY) || localStorage.getItem(LEGACY_ROLE_KEY) || null,
   user: currentUser,
@@ -157,15 +160,16 @@ const mergeState = (saved = {}) => ({
   ...baseState,
   ...saved,
   version: STORE_VERSION,
+  applications: Array.isArray(saved.applications) ? saved.applications : [],
   user: { ...currentUser, ...(saved.user || {}) },
   campaigns: saved.campaigns?.length ? saved.campaigns : campaigns,
   bloggers: saved.bloggers?.length ? saved.bloggers : bloggers,
-  invitations: saved.invitations?.length ? saved.invitations : invitations,
+  invitations: Array.isArray(saved.invitations) ? saved.invitations : invitations,
   deals: saved.deals?.length ? saved.deals : deals,
   messages: { ...baseState.messages, ...(saved.messages || {}) },
   chatThreads: saved.chatThreads?.length ? saved.chatThreads : baseState.chatThreads,
-  notifications: saved.notifications?.length ? saved.notifications : notifications,
-  aiHistory: saved.aiHistory?.length ? saved.aiHistory : aiHistory,
+  notifications: Array.isArray(saved.notifications) ? saved.notifications : notifications,
+  aiHistory: Array.isArray(saved.aiHistory) ? saved.aiHistory : aiHistory,
   recentSearches: saved.recentSearches || [],
   favorites: {
     bloggers: saved.favorites?.bloggers || [],
@@ -198,31 +202,26 @@ let state = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY) || "null");
     if (!saved) return createInitialState();
-    if (saved.version !== STORE_VERSION) {
-      return mergeState({
-        currentRole: saved.currentRole || localStorage.getItem(ROLE_KEY) || localStorage.getItem(LEGACY_ROLE_KEY),
-        demoMode: Boolean(saved.demoMode),
-        favorites: saved.favorites,
-      });
-    }
     return mergeState(saved);
   } catch {
     return createInitialState();
   }
 })();
 
-const persist = () => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+const selectedCreator = data => data.bloggers.find(b => b.id === data.activeCreatorId)?.id || "mila-fresh";
+export let demoCreatorId = selectedCreator(state);
+
+const setFullState = nextState => {
+  const next = mergeState(nextState);
+  // A failed storage write must not leave the UI ahead of the persisted snapshot.
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  state = next;
+  demoCreatorId = selectedCreator(state);
   localStorage.removeItem(LEGACY_STORAGE_KEY);
   if (state.currentRole) {
     localStorage.setItem(ROLE_KEY, state.currentRole);
     localStorage.removeItem(LEGACY_ROLE_KEY);
   }
-};
-
-const setFullState = (nextState) => {
-  state = mergeState(nextState);
-  persist();
   return state;
 };
 
@@ -245,25 +244,39 @@ export const setState = (patch) => setFullState({ ...state, ...patch });
 
 export const startDemo = () => setState({ demoMode: true, user: currentUser });
 
-export const setRole = (role) =>
-  setState({
+export const setRole = (role, creatorId = demoCreatorId) => {
+  if (!["buyer","blogger"].includes(role)) throw new Error("Выберите роль.");
+  const creator = state.bloggers.find(b => b.id === creatorId);
+  if (role === "blogger" && (!creator || (creatorId !== demoCreatorId && !state.demoMode))) {
+    throw new Error("Выберите доступный демо-профиль.");
+  }
+  const isCreator = role === "blogger";
+  const favoritesByActor = {...state.favoritesByActor, [actorKey()]:state.favorites};
+  const name = isCreator ? creator.displayName || creator.name : "Анна Морозова";
+  return setState({
     currentRole: role,
+    favoritesByActor,
+    favorites: favoritesByActor[isCreator ? creatorId : "buyer"] || {bloggers:[],campaigns:[]},
+    activeCreatorId: isCreator ? creatorId : demoCreatorId,
     user: {
-      ...state.user,
-      role: role === "blogger" ? "Блогер" : "Закупщик",
-      name: role === "blogger" ? "Mila Fresh" : "Анна Морозова",
-      company: role === "blogger" ? "Mila Fresh Studio" : "Nord Social",
-      email: role === "blogger" ? "mila@vbloge.app" : "anna@vbloge.app",
+      ...state.user, name,
+      role: isCreator ? "Блогер" : "Закупщик",
+      company: isCreator ? name : state.company.name,
+      email: isCreator ? (creator.email || "creator@vbloge.app") : "anna@vbloge.app",
     },
   });
+};
 
 export const createCampaign = (payload) => {
+  if ((state.currentRole || "buyer") !== "buyer") throw new Error("Кампанию создает закупщик.");
   const id = uid("campaign");
   const platform = payload.platform || "Telegram";
   const campaign = {
     id,
     title: payload.title,
-    brand: state.user.company || "Nord Social",
+    ...marketFields({...payload,recruitmentStatus:"draft"}),
+    ownerId:state.user.id,
+    brand: payload.brand?.trim() || state.user.company || "Nord Social",
     description: payload.description,
     budget: Number(payload.budget) || 0,
     platform,
@@ -274,7 +287,7 @@ export const createCampaign = (payload) => {
     status: "Подбор",
     progress: 10,
     dates: payload.deadline ? `до ${payload.deadline}` : "Без дедлайна",
-    goal: payload.description,
+    goal: payload.goal || payload.description,
     channels: platform.split(",").map((item) => item.trim()).filter(Boolean),
     bloggerIds: [],
     dealIds: [],
@@ -284,12 +297,18 @@ export const createCampaign = (payload) => {
 
   const nextState = addNotificationToState(
     { ...state, campaigns: [campaign, ...state.campaigns] },
-    { type: "campaign", title: "Создана новая кампания", text: campaign.title, campaignId: campaign.id },
+    { type: "campaign", recipientRole:"buyer", title: "Создана новая кампания", text: campaign.title, campaignId: campaign.id },
   );
   return setFullState(nextState).campaigns[0];
 };
 
-export const createInvitation = ({ bloggerId, campaignId, campaignDraft }) => {
+export const createInvitation = ({ bloggerId, campaignId, campaignDraft, requestKey }) => {
+  if ((state.currentRole || "buyer") !== "buyer") throw new Error("Предложение отправляет рекламодатель.");
+  if (!state.bloggers.some(b=>b.id===bloggerId)) throw new Error("Автор не найден.");
+  if(campaignDraft && !placementPolicy.allowed(campaignDraft.platform)) throw new Error("Заказ рекламы на этой площадке недоступен в РФ.");
+  const semanticKey=JSON.stringify([bloggerId,campaignId || campaignDraft]);
+  const existing = state.invitations.find(item => (item.semanticKey===semanticKey && item.status!=="Declined") || (requestKey && item.requestKey === requestKey) || (campaignId && item.campaignId === campaignId && item.bloggerId === bloggerId && item.status !== "Declined"));
+  if (existing) return existing;
   let nextState = state;
   let targetCampaignId = campaignId;
 
@@ -301,8 +320,13 @@ export const createInvitation = ({ bloggerId, campaignId, campaignDraft }) => {
 
   const campaign = nextState.campaigns.find((item) => item.id === targetCampaignId);
   const blogger = nextState.bloggers.find((item) => item.id === bloggerId);
+  if (!campaign || !blogger) throw new Error("Кампания или автор не найдены.");
+  if (!placementPolicy.allowed(campaign.platform)) throw new Error("Заказ рекламы на этой площадке недоступен в РФ.");
   const invitation = {
     id: uid("inv"),
+    requestKey,
+    semanticKey,
+    terms: { title:campaign.title, budget:campaign.visibility==="open"?campaign.maxPricePerBlogger:Number(campaign.budget), deadline:campaign.deadline, format:campaign.platform, brief:campaign.requirements || campaign.description },
     campaignId: targetCampaignId,
     bloggerId,
     buyerId: nextState.user.id,
@@ -312,7 +336,7 @@ export const createInvitation = ({ bloggerId, campaignId, campaignDraft }) => {
 
   nextState = addNotificationToState(
     { ...nextState, invitations: [invitation, ...nextState.invitations] },
-    { type: "invitation", title: "Приглашение отправлено", text: `${blogger?.name || "Блогер"} · ${campaign?.title || "Кампания"}`, campaignId: targetCampaignId },
+    { type: "invitation", recipientRole:"blogger", recipientBloggerId:bloggerId, title: "Новое приглашение", text: `${blogger?.name || "Блогер"} · ${campaign?.title || "Кампания"}`, campaignId: targetCampaignId },
   );
   setFullState(nextState);
   return invitation;
@@ -320,10 +344,26 @@ export const createInvitation = ({ bloggerId, campaignId, campaignDraft }) => {
 
 export const acceptInvitation = (invitationId) => {
   const invitation = state.invitations.find((item) => item.id === invitationId);
-  if (!invitation || invitation.status !== "Pending") return null;
+  if (!invitation) return null;
+  if (state.currentRole !== "blogger" || invitation.bloggerId !== demoCreatorId) throw new Error("Принять предложение может только приглашенный блогер.");
+  if (invitation.status === "Accepted") return getDeal(invitation.dealId) || state.deals.find(d=>d.invitationId===invitation.id) || null;
+  if (invitation.status !== "Pending") return null;
 
+  return materializeDeal(invitation);
+};
+
+function materializeDeal(invitation, application = null) {
   const campaign = getCampaign(invitation.campaignId);
   const blogger = getBlogger(invitation.bloggerId);
+  if (!placementPolicy.allowed(invitation.terms?.format || campaign?.platform)) throw new Error("Заказ рекламы на этой площадке недоступен в РФ.");
+  if (!campaign || !blogger) throw new Error("Кампания или автор не найдены.");
+  if (campaign.visibility === "open") {
+    const slots = capacity(campaign,state.deals);
+    if (!slots.remaining || !Number.isSafeInteger(invitation.terms.budget) || invitation.terms.budget < 1 || invitation.terms.budget > slots.budgetLeft || invitation.terms.budget > campaign.maxPricePerBlogger)
+      throw new Error("Недостаточно мест или бюджета.");
+    if (state.deals.some(d => d.campaignId === campaign.id && d.bloggerId === blogger.id))
+      throw new Error("У автора уже есть сделка по этой кампании.");
+  }
   const dealId = uid("deal");
   const chatId = uid("chat");
   const number = `D-${3000 + state.deals.length + 1}`;
@@ -334,13 +374,15 @@ export const acceptInvitation = (invitationId) => {
     campaignId: campaign.id,
     bloggerId: blogger.id,
     chatId,
-    invitationId: invitation.id,
-    amount: Number(campaign.budget) || 0,
+    invitationId: application ? null : invitation.id,
+    ...(application ? { applicationId: application.id } : {}),
+    terms: invitation.terms || {title:campaign.title,budget:campaign.budget,deadline:campaign.deadline,format:campaign.platform,brief:campaign.requirements},
+    amount: Number(invitation.terms?.budget ?? campaign.budget) || 0,
     status: dealStages[1],
     stageIndex: 1,
-    due: campaign.deadline || "Без дедлайна",
+    due: invitation.terms?.deadline || campaign.deadline || "Без дедлайна",
     stage: dealStages[1],
-    deliverable: campaign.requirements || "Интеграция по брифу",
+    deliverable: invitation.terms?.brief || campaign.requirements || "Интеграция по брифу",
     report: "",
     review: "",
     createdAt: new Date().toISOString(),
@@ -357,8 +399,9 @@ export const acceptInvitation = (invitationId) => {
 
   const message = {
     id: uid("msg"),
-    author: blogger.name,
-    text: `${blogger.name} приняла приглашение по кампании "${campaign.title}".`,
+    system:true, createdAt:new Date().toISOString(),
+    author: "vbloge",
+    text: application ? "Отклик принят. Здесь можно согласовать интеграцию." : `Приглашение принято. Здесь можно согласовать детали кампании «${campaign.title}».`,
     mine: false,
     time: "сейчас",
   };
@@ -393,19 +436,23 @@ export const acceptInvitation = (invitationId) => {
     campaigns: nextCampaigns,
     bloggers: nextBloggers,
     invitations: nextInvitations,
+    applications: application ? state.applications.map(item => item.id === application.id ? {...item,status:"accepted",reviewedAt:new Date().toISOString(),resultingDealId:dealId} : item) : state.applications,
     deals: [deal, ...state.deals],
     chatThreads: [chat, ...state.chatThreads],
-    messages: { ...state.messages, [chatId]: [message] },
+    messages: { ...state.messages, [chatId]: [...(application?.messages || []).map(note => ({...note,time:new Date(note.createdAt).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"})})), message] },
   };
 
-  nextState = addNotificationToState(nextState, { type: "invitation", title: `${blogger.name} приняла приглашение`, text: campaign.title, dealId, chatId });
-  nextState = addNotificationToState(nextState, { type: "deal", title: "Создана новая сделка", text: `${number} · ${campaign.title}`, dealId, chatId });
+  nextState = addNotificationToState(nextState, { type: "invitation", recipientRole:application ? "blogger" : "buyer", title: application ? "Отклик принят" : `Приглашение принято · ${blogger.displayName || blogger.name}`, text: campaign.title, dealId, chatId });
+  nextState = addNotificationToState(nextState, { type: "deal", recipientRole:application ? "buyer" : "blogger", title: "Создана новая сделка", text: `${number} · ${campaign.title}`, dealId, chatId });
   setFullState(nextState);
   return deal;
 };
 
 export const declineInvitation = (invitationId) => {
   const invitation = state.invitations.find((item) => item.id === invitationId);
+  if (!invitation) return null;
+  if (state.currentRole !== "blogger" || invitation.bloggerId !== demoCreatorId) throw new Error("Отклонить предложение может только приглашенный блогер.");
+  if (invitation.status !== "Pending") return state;
   const blogger = invitation ? getBlogger(invitation.bloggerId) : null;
   const campaign = invitation ? getCampaign(invitation.campaignId) : null;
   let nextState = {
@@ -461,11 +508,27 @@ export const saveReview = (dealId, review) => {
 };
 
 export const addMessage = (chatId, message) => {
+  const thread = state.chatThreads.find(t=>t.id===chatId);
+  if (!thread) throw new Error("Диалог не найден.");
+  const deal = state.deals.find(d=>d.id===thread.dealId);
+  const role = state.currentRole || "buyer";
+  if (role === "blogger" && deal?.bloggerId !== demoCreatorId) throw new Error("Этот диалог относится к другому автору.");
+  if (!String(message.text || "").trim()) return state;
+  if ((state.messages[chatId] || []).some(m=>m.id===message.id)) return state;
+  message = {createdAt:new Date().toISOString(),...message,fromRole:role,author:role==="buyer"?"Рекламодатель":(getBlogger(demoCreatorId)?.displayName || "Блогер")};
   const messages = {
     ...state.messages,
     [chatId]: [...(state.messages[chatId] || []), message],
   };
-  return setState({ messages });
+  const chatThreads = [thread, ...state.chatThreads.filter(t => t.id !== chatId)];
+  const next = addNotificationToState({ ...state, messages, chatThreads }, {
+    type: "chat", chatId, messageId:message.id, dealId: thread.dealId,
+    recipientRole: role === "blogger" ? "buyer" : "blogger",
+    recipientBloggerId: thread.bloggerId,
+    title: "Сообщение · " + (getCampaign(thread.campaignId)?.title || thread.title),
+    text: message.text.slice(0, 120),
+  });
+  return setFullState(next);
 };
 
 export const addAiHistory = (entry) => setState({ aiHistory: [entry, ...state.aiHistory] });
@@ -499,8 +562,42 @@ export const addRecentSearch = (query) => {
   return setState({ recentSearches: [clean, ...state.recentSearches.filter((item) => item !== clean)].slice(0, 6) });
 };
 
-export const markNotificationsRead = () =>
-  setState({ notifications: state.notifications.map((item) => ({ ...item, unread: false })) });
+export function visibleNotice(item, role = state.currentRole || "buyer") {
+  const recipient = item.recipientRole || item.role || "all";
+  if (recipient !== "all" && recipient !== role) return false;
+  if (role === "buyer") return true;
+  const owner = item.recipientBloggerId || getDeal(item.dealId)?.bloggerId || getChat(item.chatId)?.bloggerId;
+  return owner ? owner === demoCreatorId : !item.dealId && !item.campaignId;
+}
+
+export const actorKey = () => state.currentRole === "blogger" ? demoCreatorId : "buyer";
+export const isUnread = item => item.unread && !item.readBy?.includes(actorKey());
+export const markNotificationsRead = (match = () => true) =>
+  setState({ notifications: state.notifications.map(item =>
+    visibleNotice(item) && isUnread(item) && match(item)
+      ? { ...item, readBy: [...(item.readBy || []), actorKey()] } : item) });
+
+export const messageRole = message => message.fromRole || (message.mine ? "buyer" : "blogger");
+export function unreadCount(chatId) {
+  const messages = getMessages(chatId);
+  const seen = state.readChat?.[actorKey()]?.[chatId];
+  const lastSeen = seen ? messages.findIndex(m => m.id === seen) : -1;
+  let unread = 0;
+  for (let i = messages.length - 1; i > lastSeen; i--) {
+    if (messages[i].system) continue;
+    if (messageRole(messages[i]) === (state.currentRole || "buyer")) break;
+    unread++;
+  }
+  return unread;
+}
+export function readConversation(chatId) {
+  if (state.currentRole==="blogger" && getChat(chatId)?.bloggerId!==demoCreatorId) return;
+  const last = getMessages(chatId).at(-1);
+  if (!last) return;
+  const key = actorKey();
+  setState({ readChat: { ...state.readChat, [key]: { ...state.readChat?.[key], [chatId]: last.id } } });
+  markNotificationsRead(item => item.type === "chat" && item.chatId === chatId);
+}
 
 export const toggleFavorite = (type, id) => {
   const current = state.favorites?.[type] || [];
@@ -520,16 +617,19 @@ export const resetStore = () => {
   localStorage.removeItem(LEGACY_STORAGE_KEY);
   localStorage.removeItem(ROLE_KEY);
   localStorage.removeItem(LEGACY_ROLE_KEY);
-  state = createInitialState();
-  persist();
-  return state;
+  return setFullState(createInitialState());
 };
 
 export const createTestDeal = () => {
   const campaign = state.campaigns[0];
-  const blogger = state.bloggers.find((item) => item.id === "mila-fresh") || state.bloggers[0];
-  const invitation = createInvitation({ bloggerId: blogger.id, campaignId: campaign.id });
-  return acceptInvitation(invitation.id);
+  const blogger = state.bloggers.find((item) => item.id === demoCreatorId) || state.bloggers[0];
+  const previousRole=state.currentRole;
+  try {
+    setRole("buyer");
+    const invitation = createInvitation({ bloggerId: blogger.id, campaignId: campaign.id });
+    setRole("blogger");
+    return acceptInvitation(invitation.id);
+  } finally { setRole(previousRole || "buyer"); }
 };
 
 export const getCampaign = (id) => state.campaigns.find((campaign) => campaign.id === id);
@@ -563,4 +663,71 @@ export const getDealsForBlogger = (bloggerId) => state.deals.filter((deal) => de
 export const getInvitationsForBlogger = (bloggerId) => state.invitations.filter((item) => item.bloggerId === bloggerId).map(enrichInvitation);
 export const getMessages = (chatId) => state.messages[chatId] || [];
 
-persist();
+setFullState(state);
+
+
+function requireMarketBuyer(campaign) {
+  if ((state.currentRole || "buyer") !== "buyer" || (campaign.ownerId && campaign.ownerId !== state.user.id))
+    throw new Error("Управлять набором может владелец кампании.");
+}
+export function setRecruitment(id, status) {
+  const campaign = getCampaign(id);
+  if (campaign?.visibility !== "open") throw new Error("Сначала выберите открытый набор.");
+  requireMarketBuyer(campaign);
+  const transitions = {draft:["published","closed"],published:["paused","closed"],paused:["published","closed"],closed:[]};
+  if (!transitions[campaign.recruitmentStatus]?.includes(status)) throw new Error("Этот переход недоступен.");
+  if (status === "published" && !bookable({...campaign,recruitmentStatus:status},state.deals)) throw new Error("Проверьте срок, места и остаток бюджета.");
+  marketFields(campaign);
+  return setState({campaigns:state.campaigns.map(item=>item.id===id?{...item,recruitmentStatus:status}:item)});
+}
+export function submitApplication(id, input) {
+  if (state.currentRole !== "blogger") throw new Error("Отклик отправляет блогер.");
+  const campaign = getCampaign(id);
+  const blogger = getBlogger(demoCreatorId);
+  if (!campaign || !bookable(campaign,state.deals) || !eligible(campaign,blogger)) throw new Error("Этот набор сейчас недоступен для вашего профиля.");
+  if (state.applications.some(item=>item.campaignId===id && item.bloggerId===blogger.id && (activeApplication(item) || item.status==="accepted"))
+    || state.deals.some(deal=>deal.campaignId===id && deal.bloggerId===blogger.id)) throw new Error("У вас уже есть отклик или сделка по этой кампании.");
+  const proposedPrice = Number(input.proposedPrice);
+  if (!Number.isSafeInteger(proposedPrice) || proposedPrice < 1 || proposedPrice > Math.min(campaign.maxPricePerBlogger,capacity(campaign,state.deals).budgetLeft))
+    throw new Error("Цена должна укладываться в доступный бюджет кампании.");
+  if (!channelsOf(campaign).includes(input.platform) || !placementPolicy.platforms(blogger).includes(input.platform))
+    throw new Error("Выберите общую разрешенную площадку.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.availability || "") || input.availability < today() || input.availability > campaign.deadline)
+    throw new Error("Дата должна быть в пределах срока кампании.");
+  const message = String(input.message || "").trim().slice(0,2000);
+  if (!message) throw new Error("Добавьте короткое сообщение.");
+  const item = {id:uid("application"),campaignId:id,bloggerId:blogger.id,proposedPrice,message,platform:input.platform,availability:input.availability,
+    examples:String(input.examples || "").slice(0,1000),idea:String(input.idea || "").slice(0,1000),status:"submitted",createdAt:new Date().toISOString()};
+  setFullState(addNotificationToState({...state,applications:[item,...state.applications]},
+    {type:"campaign",recipientRole:"buyer",title:"Новый отклик",text:campaign.title,campaignId:id}));
+  return item;
+}
+export function updateApplication(id, action, text = "") {
+  const item = state.applications.find(entry=>entry.id===id);
+  if (!item) throw new Error("Отклик не найден.");
+  const campaign = getCampaign(item.campaignId);
+  if (!campaign) throw new Error("Кампания больше недоступна.");
+  const blogger = state.currentRole === "blogger";
+  if (blogger) {
+    if (item.bloggerId !== demoCreatorId || !["withdraw","message"].includes(action)) throw new Error("Действие недоступно.");
+  } else requireMarketBuyer(campaign);
+  if (action === "accept" && item.status === "accepted") return getDeal(item.resultingDealId);
+  if (!activeApplication(item)) throw new Error("Отклик уже закрыт.");
+  if (action === "accept") {
+    if (!bookable(campaign,state.deals) || !eligible(campaign,getBlogger(item.bloggerId)) || item.availability < today() || item.availability > campaign.deadline)
+      throw new Error("Проверьте условия набора и дату автора.");
+    if (!channelsOf(campaign).includes(item.platform)) throw new Error("Площадка больше не входит в условия кампании.");
+    return materializeDeal({campaignId:campaign.id,bloggerId:item.bloggerId,
+      terms:{title:campaign.title,budget:item.proposedPrice,deadline:item.availability,format:item.platform,brief:campaign.requirements || campaign.description}},item);
+  }
+  const status = {withdraw:"withdrawn",reject:"rejected",shortlist:"reviewing"}[action];
+  const message = String(text).trim().slice(0,2000);
+  if (!status && !(action === "message" && message)) throw new Error("Добавьте сообщение.");
+  const changed = status ? {...item,status,reviewedAt:new Date().toISOString()} : {...item,messages:[...(item.messages || []),{
+    id:uid("msg"),fromRole:blogger?"blogger":"buyer",author:blogger?"Автор":"Закупщик",text:message,createdAt:new Date().toISOString()
+  }]};
+  setFullState(addNotificationToState({...state,applications:state.applications.map(entry=>entry.id===id?changed:entry)},{
+    type:"campaign",applicationId:item.id,recipientRole:blogger?"buyer":"blogger",recipientBloggerId:blogger?null:item.bloggerId,title:status?"Статус отклика обновлен":"Новое сообщение по отклику",text:campaign.title,campaignId:campaign.id
+  }));
+  return changed;
+}

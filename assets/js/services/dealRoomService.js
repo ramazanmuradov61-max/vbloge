@@ -1,10 +1,11 @@
+import { demoCreatorId, addMessage, advanceDeal, enrichDeal, getDeal, getMessages, getState, saveReview, setState } from "../store.js";
+import { safeLink } from "./conversationService.js";
 import { aiCampaignService } from "./aiCampaignService.js";
 import { activityService } from "./activityService.js";
 import { dealStateMachineService } from "./dealStateMachineService.js";
 import { documentService } from "./documentService.js";
 import { escrowService } from "./escrowService.js";
 import { reportService } from "./reportService.js";
-import { addMessage, advanceDeal, enrichDeal, getDeal, getMessages, getState, saveReview, setState } from "../store.js";
 
 const uid = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
 
@@ -32,23 +33,18 @@ const stageIndex = (deal) => {
   return 0;
 };
 
-const defaultMaterials = (deal) => [
-  { id: `${deal.id}-brief`, title: "Бриф кампании", type: "file", url: deal.campaign?.attachments?.[0] || "brief.pdf", comment: "Основное ТЗ и вводные бренда.", createdAt: "29 июн" },
-  { id: `${deal.id}-landing`, title: "Посадочная страница", type: "link", url: "https://vbloge.demo/landing", comment: "Demo-ссылка для CTA.", createdAt: "30 июн" },
-  { id: `${deal.id}-visuals`, title: "Визуальные материалы", type: "file", url: deal.campaign?.attachments?.[1] || "visuals.zip", comment: "Логотипы, референсы, примеры кадров.", createdAt: "30 июн" },
-];
+const defaultMaterials = deal => (deal.campaign?.attachments || [])
+  .filter(url=>safeLink(url)).map((url,i)=>({id:`${deal.id}-file-${i}`,title:"Вложение кампании",type:"link",url}));
 
-const defaultActivity = (deal) => [
-  { id: `${deal.id}-a1`, actor: deal.blogger?.name || "Блогер", action: "Принял приглашение", stage: "принято", meta: deal.campaign?.title || "", time: "30 июн, 10:00", createdAt: "2026-06-30T10:00:00.000Z" },
-  { id: `${deal.id}-a2`, actor: "Закупщик", action: "Создал сделку и чат", stage: "workspace", meta: deal.number, time: "30 июн, 10:05", createdAt: "2026-06-30T10:05:00.000Z" },
-  { id: `${deal.id}-a3`, actor: "AI", action: "Подготовил подсказки по дедлайну и отчету", stage: "AI", meta: "Deal Room", time: "сейчас", createdAt: new Date().toISOString() },
+const defaultActivity = deal => [
+  { id: `${deal.id}-start`, actor: "vbloge", action: "Открыта сделка", stage: "workspace", meta: deal.campaign?.title, time: "Начало работы" },
 ];
 
 const defaultSuggestions = (deal, report) => {
   const risks = [];
-  if (!report.publicationUrl && deal.stageIndex >= 4) risks.push("Отчет без ссылки на публикацию.");
+  if (!report.publicationUrl && deal.stageIndex === 4) risks.push("Отчет без ссылки на публикацию.");
   if (deal.stageIndex === 5) risks.push("Сделка на проверке: нужно принять отчет или запросить правки.");
-  if (deal.stageIndex < 2) risks.push("Оплата еще не зафиксирована в escrow.");
+  if (deal.stageIndex < 2) risks.push("Оплата ещё не зарезервирована.");
   return {
     dealId: deal.id,
     important: deal.stageIndex >= 4 ? "Проверить отчет и метрики публикации." : "Зафиксировать следующий шаг и дедлайн в чате.",
@@ -65,7 +61,7 @@ const timeline = (deal) => {
   return premiumStages.map((title, index) => ({
     title,
     status: index < current ? "Готово" : index === current ? "Текущий" : "Ожидает",
-    date: index <= current ? (index === current ? "сейчас" : `${28 + index} июн`) : "план",
+    date: index === current ? "сейчас" : index < current ? "готово" : "план",
     description:
       index === 0
         ? "Оффер отправлен блогеру."
@@ -131,12 +127,15 @@ export const dealRoomService = {
   },
 
   addMaterial(dealId, payload) {
+    const current=getDeal(dealId);
+    if (getState().currentRole!=="blogger" || current?.bloggerId!==demoCreatorId || ![2,3].includes(Number(current?.stageIndex))) throw new Error("Материал добавляет автор после подтверждения условий.");
     const state = getState();
+    if (!safeLink(payload.url)) throw new Error("Укажите ссылку на материал с http или https.");
     const entry = {
       id: uid("material"),
       title: payload.title || "Новый материал",
       type: payload.type || "link",
-      url: payload.url || "#",
+      url: safeLink(payload.url),
       comment: payload.comment || "",
       createdAt: "сейчас",
     };
@@ -146,7 +145,9 @@ export const dealRoomService = {
         [dealId]: [entry, ...(state.dealMaterials?.[dealId] || [])],
       },
     });
-    activityService.add(dealId, { actor: "Закупщик", action: "Добавил материал", stage: "материалы", meta: entry.title });
+    const deal = getDeal(dealId);
+    if (Number(deal?.stageIndex) === 2) dealStateMachineService.transition(dealId, "In Progress");
+    activityService.add(dealId, { actor: getState().currentRole === "blogger" ? "Блогер" : "Закупщик", action: "Добавил материал", stage: "материалы", meta: entry.title });
     return entry;
   },
 
@@ -155,24 +156,24 @@ export const dealRoomService = {
     if (!deal || !text.trim()) return null;
     addMessage(deal.chatId, {
       id: uid("msg"),
-      author: "Вы",
+      editable: true,
       text: text.trim(),
-      mine: true,
-      time: "сейчас",
+      time: new Date().toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"}),
     });
-    activityService.add(deal.id, { actor: "Закупщик", action: "Отправил сообщение из Deal Room", stage: "чат" });
+    activityService.add(deal.id, { actor: getState().currentRole === "blogger" ? "Блогер" : "Закупщик", action: "Новое сообщение", stage: "чат" });
     return deal.chatId;
   },
 
   nextStage(dealId) {
-    const next = dealStateMachineService.advance(dealId) || advanceDeal(dealId);
+    const next = dealStateMachineService.advance(dealId);
+    if (!next) throw new Error("Переход недоступен на этом этапе.");
     activityService.add(dealId, { actor: "vbloge", action: "Перевел сделку на следующий этап", stage: "timeline" });
     return next;
   },
 
   saveReview(dealId, review) {
     saveReview(dealId, review);
-    activityService.add(dealId, { actor: "Закупщик", action: "Сохранил отзыв", stage: "отзыв" });
+    activityService.add(dealId, { actor: getState().currentRole === "blogger" ? "Блогер" : "Закупщик", action: "Сохранил отзыв", stage: "отзыв" });
   },
 
   refreshAi(dealId) {

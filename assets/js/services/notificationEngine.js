@@ -29,7 +29,7 @@ export const notificationEngine = {
     return pushNotification({ role: "buyer", type: "deal", title: "Блогер отправил отчет", text: deal?.number || "Сделка", dealId: deal?.id, chatId: deal?.chatId });
   },
   escrowPaid(deal) {
-    return pushNotification({ role: "blogger", type: "wallet", title: "Escrow оплачен", text: "Можно начинать выполнение задания.", dealId: deal?.id, chatId: deal?.chatId });
+    return pushNotification({ role: "blogger", type: "wallet", title: "Средства зарезервированы", text: "Можно начинать выполнение задания.", dealId: deal?.id, chatId: deal?.chatId });
   },
   deadlineTomorrow(deal) {
     return pushNotification({ role: "all", type: "deadline", title: "Дедлайн завтра", text: deal?.number || "Сделка требует внимания", dealId: deal?.id, chatId: deal?.chatId });

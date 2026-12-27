@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+const cache=new Map();
+globalThis.localStorage={getItem:k=>cache.get(k)||null,setItem:(k,v)=>cache.set(k,String(v)),removeItem:k=>cache.delete(k)};
+globalThis.sessionStorage={...localStorage};
+const store=await import('../assets/js/store.js');
+const {demoService}=await import('../assets/js/services/demoService.js');
+const {aiDraftService,draftModes}=await import('../assets/js/services/aiDraftService.js');
+demoService.resetInvestor({backup:false});store.setRole('buyer');
+const c=store.getState().campaigns[0];
+const context={role:'buyer',mode:'brief',campaignId:c.id,product:'Luma: крем для рук',goal:'Переходы на сайт',audience:'Покупатели ухода 25–35',message:'Удобный формат для сумки',platform:'Telegram',tone:'Экспертно',duration:'30',deadline:'2026-12-01',restrictions:'Не обещать лечебный эффект'};
+const draft=aiDraftService.generate(context);
+assert.equal(draft.sections.length,6);
+assert(aiDraftService.text(draft).includes(context.product));assert(aiDraftService.text(draft).includes(context.restrictions));assert(aiDraftService.text(draft).includes('Пост:'));
+const oldRequirements=store.getState().campaigns[0].requirements;
+aiDraftService.save(draft);draft.sections[0].text='Мой отредактированный бриф';aiDraftService.save(draft);assert.equal(aiDraftService.list('buyer').length,1);assert.equal(aiDraftService.list('buyer')[0].sections[0].text,'Мой отредактированный бриф');
+assert.equal(store.getState().campaigns[0].requirements,oldRequirements,'Generation must not overwrite campaign');
+aiDraftService.applyToCampaign(draft);assert(store.getState().campaigns[0].requirements.includes('Мой отредактированный бриф'));assert.equal(store.getState().campaigns[0].aiBriefPrevious,oldRequirements);
+store.setRole('blogger');assert.throws(()=>aiDraftService.applyToCampaign(draft),/закупщик/);
+for(const [mode,info] of Object.entries(draftModes)) for(const role of info.roles){const result=aiDraftService.generate({...context,role,mode,question:'Как согласовать правки и пересъемку?'});assert(result.sections.length>=5);assert(result.sections.every(s=>s.title&&s.text));if(mode==='advice')assert(aiDraftService.text(result).includes('Сведите замечания'));if(mode==='script')assert(aiDraftService.text(result).includes('24–30 сек.'));if(mode==='integration')assert(aiDraftService.text(result).includes('Чек-лист публикации'));}
+assert.throws(()=>aiDraftService.generate({...context,audience:''}),/Укажите/);
+assert(aiDraftService.text(aiDraftService.generate({...context,platform:'YouTube',mode:'script',duration:60})).includes('48–60 сек.'));
+aiDraftService.remove(draft.id);assert.equal(aiDraftService.list('buyer').length,0);
+sessionStorage.setItem('vbloge.aiCampaign',c.id);assert.equal(aiDraftService.context('buyer').id,c.id);
+console.log('PASS: all role/mode drafts, context, timeline, input validation, edit persistence, export text, explicit campaign apply, backup, permissions and deletion.');

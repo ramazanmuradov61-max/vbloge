@@ -1,8 +1,12 @@
+import { marketplaceView, myApplicationsView } from "./views/marketplace.js";
+import { seedConversations } from "./services/conversationService.js";
+import { refreshStudio } from "./services/studioService.js";
+import { seedMarketplace } from "./services/marketDemo.js";
 import { createRouter } from "./router.js";
 import { mountShell, renderShell } from "./components/layout.js";
 import { bindMediaFallbacks } from "./components/premium.js";
 import { emptyState } from "./components/ui.js";
-import { getState } from "./store.js";
+import { getState, setRole } from "./store.js";
 import { authView } from "./views/auth.js";
 import { roleView } from "./views/role.js";
 import { homeView } from "./views/home.js";
@@ -35,6 +39,8 @@ const routes = [
   { path: "/home", view: homeView },
   { path: "/bloggers", view: bloggersView },
   { path: "/bloggers/:id", view: bloggerDetailView },
+  { path: "/marketplace", view: marketplaceView },
+  { path: "/marketplace/applications", view: myApplicationsView },
   { path: "/campaigns", view: campaignsView },
   { path: "/campaigns/:id", view: campaignDetailView },
   { path: "/favorites", view: favoritesView },
@@ -79,16 +85,32 @@ const router = createRouter({
     const renderRoute = () => {
       app.innerHTML = route.public ? content : renderShell({ currentPath: path, content });
       if (route.public) bindMediaFallbacks(document);
-      else mountShell();
+      else mountShell(router);
       view.mount?.({ params, path, router });
       const savedScroll = window.vblogeScrollPositions?.[path];
       window.vblogePreviousPath = path;
       requestAnimationFrame(() => window.scrollTo({ top: savedScroll || 0, behavior: "auto" }));
     };
     const shouldTransition = document.startViewTransition && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (shouldTransition) document.startViewTransition(renderRoute);
+    if (shouldTransition) {
+      window.vblogeTransition?.skipTransition();
+      const transition = document.startViewTransition(renderRoute);
+      window.vblogeTransition = transition;
+      // Rapid route/state changes may legitimately skip an animation.
+      transition.ready.catch(() => {});
+    }
     else renderRoute();
   },
 });
 
+// Seed only an untouched installation. Existing local work is never replaced.
+if (window.vblogeFirstVisit) {
+  const { demoService } = await import("./services/demoService.js");
+  demoService.resetInvestor({ backup: false });
+}
+const { releaseService } = await import('./services/releaseService.js');
+releaseService.migrate();
+seedMarketplace();
+refreshStudio(); seedConversations();
+if (!getState().currentRole && getState().demoMode && /^#\/(?!auth|role)/.test(location.hash)) setRole("buyer");
 router.start();

@@ -1,7 +1,8 @@
+import { demoCreatorId, getDeal, getState, setState, submitReport } from "../store.js";
+import { permissionService } from "./permissionService.js";
 import { activityService } from "./activityService.js";
 import { dealStateMachineService } from "./dealStateMachineService.js";
 import { notificationEngine } from "./notificationEngine.js";
-import { getDeal, getState, setState, submitReport } from "../store.js";
 
 const defaultReport = (deal) => ({
   dealId: deal.id,
@@ -38,6 +39,13 @@ export const reportService = {
   },
 
   submit(dealId, payload) {
+    const deal=getDeal(dealId), previous=this.get(dealId);
+    if (!deal || getState().currentRole!=="blogger" || deal.bloggerId!==demoCreatorId) throw new Error("Результат отправляет автор сделки.");
+    const signature=JSON.stringify(payload);
+    if (previous?.submissionSignature===signature && previous.reviewStatus==="Отправлен") return previous;
+    if (!permissionService.canUploadReport(deal)) throw new Error("Результат нельзя отправить на этом этапе.");
+    if (!/^https?:\/\//i.test(payload.publicationUrl || "")) throw new Error("Добавьте ссылку на результат или публикацию.");
+    payload={...payload,submissionSignature:signature};
     const report = saveReport(dealId, {
       ...this.get(dealId),
       ...payload,
@@ -52,6 +60,7 @@ export const reportService = {
   },
 
   approve(dealId) {
+    if (!permissionService.canApprove(getDeal(dealId))) throw new Error("Приемка недоступна на этом этапе или для этой роли.");
     const report = saveReport(dealId, {
       ...this.get(dealId),
       reviewStatus: "Подтвержден",
@@ -62,6 +71,7 @@ export const reportService = {
   },
 
   requestRevisions(dealId) {
+    if (!permissionService.canRequestChanges(getDeal(dealId))) throw new Error("Правки недоступны на этом этапе или для этой роли.");
     const report = saveReport(dealId, {
       ...this.get(dealId),
       reviewStatus: "Нужны правки",

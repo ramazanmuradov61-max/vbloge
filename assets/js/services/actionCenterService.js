@@ -1,4 +1,4 @@
-import { enrichDeal, getState } from "../store.js";
+import { demoCreatorId, visibleNotice, isUnread, enrichDeal, getState } from "../store.js";
 import { automationService } from "./automationService.js";
 import { deadlineService } from "./deadlineService.js";
 import { workflowEngine } from "./workflowEngine.js";
@@ -6,10 +6,14 @@ import { workflowEngine } from "./workflowEngine.js";
 const severityOrder = { critical: 4, important: 3, info: 2, success: 1 };
 
 const notificationHref = (notification) => {
+  if (notification.type === "chat" && notification.chatId) return `#/chat/${notification.chatId}`;
+  if (notification.type === "invitation" && !notification.dealId) return "#/invitations";
   if (notification.dealId) return `#/deals/${notification.dealId}`;
   if (notification.chatId) return `#/chat/${notification.chatId}`;
   if (notification.campaignId) return `#/campaigns/${notification.campaignId}`;
-  return "#/notifications";
+  if (notification.type==="wallet") return "#/wallet";
+  if (notification.type==="ai") return "#/ai";
+  return "#/home";
 };
 
 const severity = (item) => {
@@ -39,25 +43,27 @@ export const actionCenterService = {
     const items = [];
 
     state.notifications.forEach((notification) => {
+      if (!visibleNotice(notification,role)) return;
       const tone = severity(notification);
       items.push(
         actionItem({
           id: `notification-${notification.id}`,
-          source: tone === "critical" ? "Срочно" : tone === "important" ? "Важно" : tone === "success" ? "Готово" : "Совет",
+          source: notification.type==="chat" ? "Сообщение" : tone === "critical" ? "Срочно" : tone === "important" ? "Важно" : tone === "success" ? "Готово" : "Совет",
           title: notification.title,
           text: notification.text,
           href: notificationHref(notification),
           action: notification.dealId ? "Проверить" : "Открыть",
-          priority: (notification.unread ? 25 : 0) + severityOrder[tone] * 10,
+          priority: (isUnread(notification) ? 52 : 0) + severityOrder[tone] * 10,
           tone,
-          meta: notification.unread ? "Новое" : "Прочитано",
+          meta: isUnread(notification) ? "Новое" : "Прочитано",
         }),
       );
     });
 
     deadlineService.list({ limit: 10 }).forEach((deadline, index) => {
       const relatedDeal = deadline.dealId ? state.deals.find((deal) => deal.id === deadline.dealId) : null;
-      if (isBlogger && relatedDeal && relatedDeal.bloggerId !== "mila-fresh") return;
+      if (isBlogger && relatedDeal?.bloggerId !== demoCreatorId) return;
+      if (relatedDeal?.stageIndex >= 6 || deadline.days === null || deadline.days > 3) return;
       items.push(
         actionItem({
           id: `deadline-${deadline.dealId || deadline.campaignId || index}`,
@@ -74,14 +80,14 @@ export const actionCenterService = {
     });
 
     state.invitations
-      .filter((item) => item.status === "Pending" && (!isBlogger || item.bloggerId === "mila-fresh"))
+      .filter((item) => item.status === "Pending" && (!isBlogger || item.bloggerId === demoCreatorId))
       .forEach((invitation) => {
         items.push(
           actionItem({
             id: `invitation-${invitation.id}`,
             source: "Важно",
             title: isBlogger ? "Новое приглашение" : "Приглашение ожидает ответа",
-            text: "Нужно принять решение по кампании.",
+            text: state.campaigns.find(c=>c.id===invitation.campaignId)?.title || "Проверьте условия сотрудничества.",
             href: "#/invitations",
             action: isBlogger ? "Ответить" : "Посмотреть",
             priority: 76,
@@ -91,11 +97,11 @@ export const actionCenterService = {
       });
 
     state.deals
-      .filter((deal) => !isBlogger || deal.bloggerId === "mila-fresh")
+      .filter((deal) => !isBlogger || deal.bloggerId === demoCreatorId)
       .map(enrichDeal)
       .forEach((deal) => {
         const workflow = workflowEngine.deal(deal);
-        if (!workflow) return;
+        if (!workflow || deal.stageIndex >= 6) return;
         const needsAction = ["created", "creative", "approval", "publish", "check", "payment", "done"].includes(workflow.current.key);
         if (!needsAction) return;
         items.push(
@@ -103,7 +109,7 @@ export const actionCenterService = {
             id: `workflow-${deal.id}`,
             source: "Сделка",
             title: workflow.current.title,
-            text: `${deal.campaign?.title || deal.number}: следующий этап - ${workflow.next.title}.`,
+            text: `${deal.campaign?.title || "Размещение"} · ${deal.blogger?.displayName || deal.blogger?.name || "Автор"}`,
             href: `#/deals/${deal.id}`,
             action: "Открыть сделку",
             priority: 66 + workflow.currentIndex,
@@ -113,7 +119,7 @@ export const actionCenterService = {
         );
       });
 
-    automationService.suggestions({ role, limit: 4 }).forEach((item) => {
+    automationService.suggestions({ role, limit: 1 }).forEach((item) => {
       items.push(
         actionItem({
           id: `automation-${item.id}`,
@@ -134,7 +140,7 @@ export const actionCenterService = {
     items
       .sort((a, b) => b.priority - a.priority)
       .forEach((item) => {
-        const key = item.id.startsWith("deadline-deal-") ? item.id : `${item.href}-${item.title}`;
+        const key = item.id.startsWith("notification-") && item.meta==="Новое" ? item.id : `${item.href}-${item.title}`;
         if (seen.has(key)) return;
         seen.add(key);
         unique.push(item);

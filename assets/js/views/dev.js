@@ -1,3 +1,7 @@
+import { releaseService } from "../services/releaseService.js";
+import { seedConversations } from "../services/conversationService.js";
+import { refreshStudio } from "../services/studioService.js";
+import { seedMarketplace } from "../services/marketDemo.js";
 import { createTestDeal, getState, resetStore, setRole } from "../store.js";
 import { demoScenarios, demoService } from "../services/demoService.js";
 import { permissionService } from "../services/permissionService.js";
@@ -36,7 +40,10 @@ export const devView = {
             </div>
           </article>
           <article class="card pad">
-            <h2>Данные</h2>
+            <h2>Investor Demo</h2>
+            <p class="lead">Восстановить готовые кампании и сделки. Текущее состояние сохранится в резервной копии.</p>
+            <div class="button-row"><button class="btn" type="button" id="reset-investor">Восстановить Investor Demo</button><button class="btn secondary" type="button" id="restore-investor" ${localStorage.getItem("vbloge.investorBackup") ? "" : "disabled"}>Вернуть мои данные</button></div>
+            <h3>Другие проверки</h3>
             <div class="button-row">
               <button class="btn" type="button" id="create-test-deal">Тестовая сделка</button>
               <button class="btn secondary" type="button" id="generate-demo-data">Загрузить данные</button>
@@ -50,15 +57,15 @@ export const devView = {
               <p class="eyebrow">Сценарии</p>
               <h2>Готовые проверки</h2>
             </div>
-            <a class="btn secondary" href="#/about">Release info</a>
+            <a class="btn secondary" href="#/about">О версии</a>
           </div>
-          <div class="grid cols-4">
+          <div class="grid scenario-grid">
             ${demoScenarios
               .map(
                 (scenario) => `
                   <button class="quick-action" type="button" data-demo-scenario="${scenario.id}">
                     <strong>${escapeHtml(scenario.title)}</strong>
-                    <span>Запустить сценарий и открыть нужный экран.</span>
+                    <span>Запустить →</span>
                   </button>
                 `,
               )
@@ -78,19 +85,19 @@ export const devView = {
           <article class="card pad">
               <h2>Контроль версии</h2>
             <div class="stack-list">
-              <a class="compact-card" href="#/about"><span><strong>О проекте</strong><small>Версия, build, roadmap, changelog и состояние MVP.</small></span></a>
+              <a class="compact-card" href="#/about"><span><strong>О проекте</strong><small>Версия, изменения и план развития.</small></span></a>
               <a class="compact-card" href="#/ai-manager"><span><strong>AI-план</strong><small>Подсказки по кампаниям и сделкам.</small></span></a>
-              <a class="compact-card" href="#/company"><span><strong>Company profile</strong><small>Команда, финансы, рейтинг и права.</small></span></a>
+              <a class="compact-card" href="#/company"><span><strong>Компания</strong><small>Команда, финансы, рейтинг и права.</small></span></a>
             </div>
           </article>
         </section>
         <section class="card pad">
           <h2>Проверка доступов</h2>
-          <div class="grid cols-4">
-            <div class="compact-card"><span><strong>canInvite</strong><small>${permissionService.canInvite()}</small></span></div>
-            <div class="compact-card"><span><strong>canPay</strong><small>${permissionService.canPay(sampleDeal)}</small></span></div>
-            <div class="compact-card"><span><strong>canUploadReport</strong><small>${permissionService.canUploadReport(sampleDeal)}</small></span></div>
-            <div class="compact-card"><span><strong>canWithdraw</strong><small>${permissionService.canWithdraw(sampleDeal)}</small></span></div>
+          <div class="grid scenario-grid">
+            <div class="compact-card"><span><strong>Приглашения</strong><small>${permissionService.canInvite() ? "Доступно" : "Недоступно"}</small></span></div>
+            <div class="compact-card"><span><strong>Оплата</strong><small>${permissionService.canPay(sampleDeal) ? "Доступно" : "Недоступно"}</small></span></div>
+            <div class="compact-card"><span><strong>Отправка отчёта</strong><small>${permissionService.canUploadReport(sampleDeal) ? "Доступно" : "Недоступно"}</small></span></div>
+            <div class="compact-card"><span><strong>Выплаты</strong><small>${permissionService.canWithdraw(sampleDeal) ? "Доступно" : "Недоступно"}</small></span></div>
           </div>
         </section>
         <section class="card pad">
@@ -111,6 +118,8 @@ export const devView = {
     `;
   },
   mount({ router }) {
+    document.querySelector("#reset-investor")?.addEventListener("click", () => { demoService.resetInvestor(); releaseService.migrate(); seedMarketplace(); refreshStudio(); seedConversations(); router.replace("/home"); });
+    document.querySelector("#restore-investor")?.addEventListener("click", () => { demoService.restoreInvestorBackup(); router.replace("/home"); });
     document.querySelectorAll("[data-role-set]").forEach((button) => {
       button.addEventListener("click", () => {
         setRole(button.dataset.roleSet);

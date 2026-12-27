@@ -1,12 +1,27 @@
 const paths = {
-  home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-7h6v7"/>',
-  campaigns: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/><path d="M10 12v2h4v-2"/>',
-  deals: '<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
-  chat: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3 1.6-4.8A7 7 0 0 1 3 13V8a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5Z"/>',
-  profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  reply: '<path d="M10 5 3 12l7 7v-4c5 0 8 1 11 4-1-8-5-10-11-10Z"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5"/>',
+  read: '<path d="m2 12 4 4L15 7m-5 7 2 2 10-10"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.8 5m2.2 6a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.5"/>',
+  down: '<path d="M12 4v16m-7-7 7 7 7-7"/>',
+  attach: '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M7 5V3h5l2 2M8 12h8m-4-4v8"/>',
+  logo: '<path fill="currentColor" stroke="none" d="M1 4.7C.2 2.5 3 1 4.8 2.6l6.6 6.1 7.7-6.1c1.9-1.6 4.7.3 3.6 2.5L14 20.4a2.6 2.6 0 0 1-4.6-.1Z"/><path d="m4.7 6.5 6.7 6.6 7.7-6.6" stroke="#fff" stroke-opacity=".48" stroke-width="1.7"/>',
+  filter: '<path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2.4"/><circle cx="16" cy="17" r="2.4"/>',
+  swap: '<path d="M3 8h17l-4-4M21 16H4l4 4"/>',
+  pin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="8.5" cy="8" r="1.5"/><path d="m4 18 5-5 3 3 5-6 4 5"/>',
+  compass: '<circle cx="12" cy="12" r="9.5"/><path fill="currentColor" fill-opacity=".26" d="m16.5 7.5-2.7 6.3-6.3 2.7 2.7-6.3Z"/>',
+  verified: '<path fill="currentColor" stroke="none" d="M12 1 15 3 18.5 3.2 20 6.4 22.8 9 22 12 22.8 15 20 17.6 18.5 20.8 15 21 12 23 9 21 5.5 20.8 4 17.6 1.2 15 2 12 1.2 9 4 6.4 5.5 3.2 9 3Z"/><path stroke="white" d="m7.8 12 2.8 2.8 5.6-5.7"/>',
+
+  home: '<path fill="currentColor" fill-opacity=".12" d="M3 10a3 3 0 0 1 1.1-2.3l6-4.6a3 3 0 0 1 3.8 0l6 4.6A3 3 0 0 1 21 10v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3Z"/><path d="M10 17h4"/>',
+  campaigns: '<rect x="3" y="3" width="7" height="7" rx="2.3"/><rect x="14" y="3" width="7" height="7" rx="2.3" fill="currentColor" fill-opacity=".3"/><rect x="3" y="14" width="7" height="7" rx="2.3" fill="currentColor" fill-opacity=".3"/><rect x="14" y="14" width="7" height="7" rx="2.3"/>',
+  deals: '<path d="M5 6a3 3 0 0 1 3-3h8a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3Z" fill="currentColor" fill-opacity=".18"/><path d="M9 8h6m-6 6 2 2 4-4"/>',
+  chat: '<path fill="currentColor" fill-opacity=".15" d="M21.5 11.6a9.3 9.3 0 0 1-9.5 9.1 10 10 0 0 1-4.4-1L3 21l1.2-4.5a8.6 8.6 0 0 1-1.7-5 9.52 9.52 0 0 1 19 .1Z"/><path d="M8.2 11.7h.1m3.6 0h.1m3.7 0h.1" stroke-width="2.5"/>',
+  profile: '<circle cx="12" cy="7.5" r="4.3" fill="currentColor" fill-opacity=".2"/><path d="M4 19c.6-3.1 4.1-4.8 8-4.8s7.4 1.7 8 4.8c.2 1.2-.7 2-1.8 2H5.8C4.7 21 3.8 20.2 4 19Z"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
-  favorite: '<path d="m12 2.5 3 6.1 6.7 1-4.9 4.7 1.2 6.7-6-3.2-6 3.2 1.2-6.7-4.9-4.7 6.7-1Z"/>',
-  invitations: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/><path d="M19 3v4M17 5h4"/>',
+  favorite: '<path d="M12 20.7S2.5 15 2.5 8.6A5.2 5.2 0 0 1 12 5.7a5.2 5.2 0 0 1 9.5 2.9C21.5 15 12 20.7 12 20.7Z"/>',
+  invitations: '<rect x="2.5" y="4.5" width="19" height="15" rx="4" fill="currentColor" fill-opacity=".18"/><path d="m3.5 7 6.7 5a3 3 0 0 0 3.6 0l6.7-5"/>',
   notifications: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
   ai: '<path d="m12 3-1.2 3.8A5 5 0 0 1 7.6 10L4 11.2l3.6 1.2a5 5 0 0 1 3.2 3.2L12 19l1.2-3.4a5 5 0 0 1 3.2-3.2l3.6-1.2-3.6-1.2a5 5 0 0 1-3.2-3.2Z"/>',
   company: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h2M14 7h2M8 11h2M14 11h2M9 21v-5h6v5"/>',
@@ -31,6 +46,6 @@ const paths = {
 
 export const icon = (name, { size = 20, className = "" } = {}) => {
   const path = paths[name] || paths.info;
-  return `<svg class="ui-icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${path}</svg>`;
+  return `<svg class="ui-icon icon-${name} ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${path}</svg>`;
 };
 

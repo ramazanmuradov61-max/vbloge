@@ -1,3 +1,5 @@
+import { ledger } from "./ledger.js";
+import { permissionService } from "./permissionService.js";
 import { activityService } from "./activityService.js";
 import { dealStateMachineService } from "./dealStateMachineService.js";
 import { notificationEngine } from "./notificationEngine.js";
@@ -40,8 +42,14 @@ export const escrowService = {
   },
 
   pay(dealId) {
+    if (getState().currentRole!=="buyer") throw new Error("Оплату подтверждает рекламодатель.");
+    if (this.get(dealId)?.paymentStatus==="Оплачено") return this.get(dealId);
+    if (!permissionService.canPay(getDeal(dealId))) throw new Error("Оплата недоступна на этом этапе.");
     const deal = getDeal(dealId);
+    const funds = ledger();
+    if (funds.balance < Number(deal.amount)) throw new Error("Пополните демо-баланс в кошельке.");
     const current = this.get(dealId);
+    if (getState().openingBalance == null) setState({openingBalance:funds.initial});
     const next = saveEscrow(deal.id, {
       ...current,
       paymentStatus: "Оплачено",
@@ -49,12 +57,13 @@ export const escrowService = {
       availablePayout: 0,
     });
     dealStateMachineService.transition(deal.id, "Escrow");
-    activityService.add(deal.id, { actor: "Закупщик", action: "Оплатил escrow", stage: "escrow", meta: "Средства заморожены до проверки отчета." });
+    activityService.add(deal.id, { actor: "Закупщик", action: "Зарезервировал оплату", stage: "escrow", meta: "Средства заморожены до проверки отчета." });
     notificationEngine.escrowPaid(deal);
     return next;
   },
 
   confirm(dealId) {
+    if (!permissionService.canManageEscrow(getDeal(dealId))) throw new Error("Сначала примите результат.");
     const current = this.get(dealId);
     const next = saveEscrow(dealId, {
       ...current,
@@ -65,6 +74,7 @@ export const escrowService = {
   },
 
   requestRevisions(dealId) {
+    if (!permissionService.canRequestChanges(getDeal(dealId))) throw new Error("Правки недоступны.");
     const current = this.get(dealId);
     const next = saveEscrow(dealId, {
       ...current,
@@ -78,6 +88,9 @@ export const escrowService = {
   },
 
   release(dealId) {
+    if (getState().currentRole!=="buyer") throw new Error("Выплату подтверждает рекламодатель.");
+    if (this.get(dealId)?.paymentStatus==="Выплачено блогеру") return this.get(dealId);
+    if (!permissionService.canManageEscrow(getDeal(dealId))) throw new Error("Сначала примите результат.");
     const current = this.get(dealId);
     const next = saveEscrow(dealId, {
       ...current,

@@ -1,16 +1,13 @@
+import { recruitmentFields } from "./marketplace.js";
+import { marketFields } from "../services/marketRules.js";
+import { campaignCard as renderCampaignCard } from "../components/product.js";
 import { workflowEngine } from "../services/workflowEngine.js";
 import { createCampaign, getState, isFavorite, toggleFavorite } from "../store.js";
 import { escapeHtml, money, smartEmptyState, statusBadge } from "../components/ui.js";
 import { icon } from "../components/icons.js";
 import { campaignThumbnail, premiumHero } from "../components/premium.js";
 
-const productText = (value) =>
-  String(value || "")
-    .replace(/Public Demo/gi, "Готовый сценарий")
-    .replace(/demo/gi, "сценарий")
-    .replace(/демо/gi, "сценарий")
-    .replace(/РК/g, "кампания")
-    .replace(/рк/g, "кампания");
+
 
 const campaignStatusLabel = (campaign) => workflowEngine.campaign(campaign)?.current?.title || campaign.status || "Создана";
 const nextStepLabel = (campaign) => workflowEngine.campaign(campaign)?.next?.title || "Открыть кампанию";
@@ -25,48 +22,11 @@ const showSuccessToast = (text) => {
   window.setTimeout(() => toast.remove(), 1800);
 };
 
-const campaignCard = (campaign) => {
-  const workflow = workflowEngine.campaign(campaign);
-  const nextStep = nextStepLabel(campaign);
-  const status = campaignStatusLabel(campaign);
-  const searchValue = `${campaign.title} ${campaign.brand} ${campaign.category || ""} ${status}`.toLowerCase();
-  return `
-    <article class="premium-campaign-card" data-campaign-card data-campaign-search="${escapeHtml(searchValue)}" data-campaign-status="${escapeHtml(status.toLowerCase())}" data-campaign-deadline="${Boolean(campaign.deadline || campaign.dates)}">
-      <a href="#/campaigns/${campaign.id}" class="premium-campaign-link" aria-label="Открыть кампанию ${escapeHtml(productText(campaign.title))}">
-        ${campaignThumbnail({ campaign, className: "premium-campaign-media" })}
-        <span class="premium-campaign-copy">
-          <span class="premium-campaign-heading">
-            <span><small>${escapeHtml(campaign.brand)} · ${escapeHtml(campaign.category || "Кампания")}</small><strong>${escapeHtml(productText(campaign.title))}</strong></span>
-            ${statusBadge(status)}
-          </span>
-          <span class="premium-campaign-facts">
-            <span><small>Бюджет</small><strong>${money(campaign.budget)}</strong></span>
-            <span><small>Дедлайн</small><strong>${escapeHtml(campaign.deadline || campaign.dates || "Без срока")}</strong></span>
-          </span>
-          <span class="premium-campaign-next">
-            <span><small>Следующий шаг</small><strong>${escapeHtml(nextStep)}</strong></span>
-            ${icon("chevron", { size: 18 })}
-          </span>
-          <span class="premium-progress-row"><i><b style="width:${workflow?.progress || 12}%"></b></i><strong>${workflow?.progress || campaign.progress || 0}%</strong></span>
-        </span>
-      </a>
-      <button class="icon-button premium-favorite ${isFavorite("campaigns", campaign.id) ? "selected" : ""}" type="button" data-fav-campaign="${escapeHtml(campaign.id)}" aria-label="${isFavorite("campaigns", campaign.id) ? "Убрать из избранного" : "Добавить в избранное"}">${icon("favorite", { size: 17 })}</button>
-    </article>
-  `;
-};
-
-const smartHero = ({ isBlogger, campaigns }) => {
-  const active = campaigns.find((campaign) => workflowEngine.campaign(campaign)?.currentIndex < 7) || campaigns[0];
-  if (!active) return "";
-  return premiumHero({
-    kicker: isBlogger ? "Подходит вам" : "Продолжить работу",
-    title: productText(active.title),
-    text: isBlogger ? `${money(active.budget)} · до ${active.deadline}` : nextStepLabel(active),
-    actionLabel: isBlogger ? "Посмотреть" : "Продолжить",
-    actionHref: `#/campaigns/${active.id}`,
-    campaign: active,
-    visual: "campaign",
-  });
+const campaignCard = campaign => {
+  const count = getState().applications.filter(a=>a.campaignId===campaign.id && ["reviewing","submitted"].includes(a.status)).length;
+  const status = {published:"Набор открыт",draft:"Черновик",paused:"На паузе",closed:"Набор закрыт"}[campaign.recruitmentStatus] || campaignStatusLabel(campaign);
+  const nextStep = count ? `Посмотреть отклики · ${count}` : campaign.recruitmentStatus==="draft"?"Опубликовать кампанию":nextStepLabel(campaign);
+  return renderCampaignCard({campaign,status,nextStep,responses:count>0,progress:workflowEngine.campaign(campaign)?.progress || campaign.progress,favorite:isFavorite("campaigns",campaign.id)});
 };
 
 const createWizard = () => `
@@ -79,21 +39,25 @@ const createWizard = () => `
       <div class="wizard-steps-label"><strong data-wizard-title>Шаг 1 из 5</strong><small data-wizard-hint>Идея кампании</small></div>
 
       <section class="wizard-step" data-wizard-step="1">
-        <h2>Что хотите рекламировать?</h2>
+        <h2>Что хотите продвигать?</h2>
+        <label class="field">Способ набора<select name="visibility"><option value="invite">Только по приглашению</option><option value="open">Открытая кампания</option></select></label>
+        <div class="wizard-category-grid" aria-label="Категория">
+          ${[["Красота","luma-beauty"],["Мода","fashion-edit"],["Еда","cafe-story"],["Образование","education-lab"],["Технологии","tech-studio"],["Спорт","nike-sneakers"]].map(([label,image]) => `<button class="wizard-category" type="button" data-category="${label}" aria-pressed="false"><img src="./assets/images/campaigns/${image}.jpg" alt="" loading="lazy" width="100" height="60" /><span>${label}</span></button>`).join("")}
+        </div>
         <div class="field">
           <label for="campaign-title">Название</label>
-          <input id="campaign-title" name="title" value="Nike Air Max — летний дроп" required />
+          <input id="campaign-title" name="title" value="Кофейня «Двор»: завтраки в Махачкале" required />
         </div>
         <details class="wizard-more">
           <summary>Уточнить детали</summary>
           <div class="field">
             <label for="campaign-description">Короткое описание</label>
-            <textarea id="campaign-description" name="description" required>Нативно рассказать о новой линейке кроссовок и привести аудиторию на посадочную страницу.</textarea>
+            <textarea id="campaign-description" name="description" required>Показать завтраки и уютное пространство кофейни в Махачкале, пригласить гостей на утренний сет.</textarea>
           </div>
           <div class="grid cols-2">
             <div class="field">
               <label for="campaign-category">Категория</label>
-              <input id="campaign-category" name="category" value="Lifestyle" required />
+              <input id="campaign-category" name="category" value="Еда" required />
             </div>
             <div class="field">
               <label for="campaign-platform">Площадки</label>
@@ -104,7 +68,8 @@ const createWizard = () => `
       </section>
 
       <section class="wizard-step" data-wizard-step="2" hidden>
-        <h2>Какой результат хотите получить?</h2>
+        <h2>Какой результат нужен?</h2>
+        <div class="wizard-goals">${["Продажи","Лиды","Охват","Подписчики","Запуск продукта","Другое"].map(goal => `<button type="button" data-goal="${goal}" aria-pressed="false">${goal}</button>`).join("")}</div>
         <div class="field">
           <label for="campaign-goal">Результат</label>
           <textarea id="campaign-goal" name="goal" required>Получить узнаваемость дропа, переходы на сайт и первые продажи по промокоду.</textarea>
@@ -115,19 +80,21 @@ const createWizard = () => `
             <label for="campaign-requirements">Требования</label>
             <textarea id="campaign-requirements" name="requirements" required>Сценарий, маркировка рекламы, ссылка, промокод, отчет по охватам и кликам.</textarea>
           </div>
-          <div class="field">
-            <label for="campaign-deadline">Дедлайн</label>
-            <input id="campaign-deadline" name="deadline" type="date" value="2026-08-15" required />
-          </div>
+
         </details>
       </section>
 
       <section class="wizard-step" data-wizard-step="3" hidden>
-        <h2>Какой бюджет?</h2>
+        <h2>Бюджет и сроки</h2>
+        <div data-market-fields hidden>${recruitmentFields()}<p class="meta" data-market-estimate></p></div>
         <div class="field">
           <label for="campaign-budget">Бюджет</label>
-          <input id="campaign-budget" name="budget" type="number" min="0" value="350000" required />
+          <input id="campaign-budget" name="budget" type="number" min="0" value="35000" required />
         </div>
+          <div class="field">
+            <label for="campaign-deadline">Дедлайн</label>
+            <input id="campaign-deadline" name="deadline" type="date" value="${new Date(Date.now() + 14 * 86400000).toISOString().slice(0,10)}" required />
+          </div>
         <details class="wizard-more">
           <summary>Добавить материалы</summary>
           <div class="field">
@@ -143,7 +110,9 @@ const createWizard = () => `
           <article><span>Название</span><strong data-ai-title></strong></article>
           <article><span>ТЗ</span><p data-ai-brief></p></article>
           <article><span>KPI</span><p data-ai-kpi></p></article>
-          <article><span>Блогеры</span><p>Mila Fresh, Fit Vika, City Food — высокий match по аудитории и формату.</p></article>
+          <article><span>Форматы и бюджет</span><p data-ai-formats></p></article>
+          <article><span>Рекомендация</span><p>Согласуйте сценарий до съемки. Для первого запуска распределите бюджет между 2–3 авторами.</p></article>
+          <article><span>Блогеры</span><p data-ai-bloggers></p></article>
         </div>
       </section>
 
@@ -159,7 +128,7 @@ const createWizard = () => `
       <div class="wizard-actions">
         <button class="btn secondary" type="button" data-wizard-prev>Назад</button>
         <button class="btn" type="button" data-wizard-next>Дальше</button>
-        <button class="btn" type="submit" data-wizard-submit hidden>Создать и подобрать блогеров</button>
+        <p role="status" data-wizard-error></p><button class="btn" type="submit" data-wizard-submit hidden>Создать и подобрать блогеров</button>
       </div>
     </form>
   </details>
@@ -175,12 +144,12 @@ export const campaignsView = {
         <header class="mobile-page-title">
           <div>
             <h1>${isBlogger ? "Доступные кампании" : "Мои кампании"}</h1>
-            <p class="lead">${isBlogger ? "Выберите кампанию по бюджету и сроку." : `${campaigns.length} кампаний · все следующие шаги на виду`}</p>
+            <p class="lead">${isBlogger ? "Выберите кампанию по бюджету и сроку." : `Всего · ${campaigns.length}`}</p>
           </div>
           ${isBlogger ? "" : `<a class="btn" href="#campaign-create">${icon("plus", { size: 18 })}<span>Создать</span></a>`}
         </header>
 
-        ${smartHero({ isBlogger, campaigns })}
+        ${isBlogger ? `<a class="btn" href="#/marketplace">Найти рекламу</a>` : ""}
 
         <section class="mobile-filter-bar buyer-search-strip">
           <label class="mobile-inline-search">
@@ -189,7 +158,7 @@ export const campaignsView = {
           </label>
           <div class="search-tools">
             <button class="search-chip active" type="button" data-campaign-filter="all">Все</button>
-            <button class="search-chip" type="button" data-campaign-filter="bloggers">Поиск блогеров</button>
+            <button class="search-chip" type="button" data-campaign-filter="bloggers">Набор</button>
             <button class="search-chip" type="button" data-campaign-filter="responses">Отклики</button>
             <button class="search-chip" type="button" data-campaign-filter="deadlines">Дедлайны</button>
           </div>
@@ -215,8 +184,8 @@ export const campaignsView = {
         const status = card.dataset.campaignStatus;
         const matchesSearch = !query || card.dataset.campaignSearch.includes(query);
         const matchesFilter = activeFilter === "all"
-          || (activeFilter === "bloggers" && /блогер|подбор|поиск/.test(status))
-          || (activeFilter === "responses" && /отклик|ответ|подтверж/.test(status))
+          || (activeFilter === "bloggers" && /блогер|подбор|поиск|набор/.test(status))
+          || (activeFilter === "responses" && card.dataset.responses==="true")
           || (activeFilter === "deadlines" && card.dataset.campaignDeadline === "true");
         card.hidden = !(matchesSearch && matchesFilter);
       });
@@ -233,19 +202,46 @@ export const campaignsView = {
     });
 
     const form = document.querySelector("#campaign-form");
+    const wizard = document.querySelector("#campaign-create");
+    if (wizard) {
+      if (sessionStorage.getItem("vbloge.resumeWizard")==="yes") wizard.open=true;
+      wizard.addEventListener("toggle",()=>{
+        if (wizard.open) sessionStorage.setItem("vbloge.resumeWizard","yes");
+        else sessionStorage.removeItem("vbloge.resumeWizard");
+      });
+    }
     if (form) {
       if (window.sessionStorage.getItem("vbloge.openCampaignCreate") === "1") {
         window.sessionStorage.removeItem("vbloge.openCampaignCreate");
-        document.querySelector("#campaign-create")?.setAttribute("open", "");
+        document.querySelector("#campaign-create").hidden=false;
+        document.querySelector("#campaign-create").open=true;
         requestAnimationFrame(() => document.querySelector("#campaign-create")?.scrollIntoView({ behavior: "smooth", block: "start" }));
       }
       document.querySelectorAll('a[href="#campaign-create"]').forEach((link) => {
         link.addEventListener("click", (event) => {
           event.preventDefault();
-          document.querySelector("#campaign-create")?.setAttribute("open", "");
+          document.querySelector("#campaign-create").hidden=false;
+        document.querySelector("#campaign-create").open=true;
           document.querySelector("#campaign-create")?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
       });
+      const draftKey = "vbloge.campaignDraft";
+      try {
+        const draft = JSON.parse(sessionStorage.getItem(draftKey) || "{}");
+        Object.entries(draft).forEach(([key,value]) => { if(form.elements[key] && form.elements[key].type !== "file") form.elements[key].value = value; });
+      } catch {
+        sessionStorage.removeItem(draftKey); }
+      form.querySelectorAll("[data-category]").forEach(button => button.addEventListener("click", () => {
+        form.elements.category.value = button.dataset.category;
+        form.querySelectorAll("[data-category]").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+        updateWizard();
+      }));
+      form.querySelectorAll("[data-goal]").forEach(button => button.addEventListener("click", () => {
+        form.elements.goal.value = button.dataset.goal === "Другое" ? "" : button.dataset.goal;
+        form.querySelectorAll("[data-goal]").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+        updateWizard();
+        if(button.dataset.goal === "Другое") form.elements.goal.focus();
+      }));
       let step = 1;
       const maxStep = 5;
       const updateWizard = () => {
@@ -265,6 +261,16 @@ export const campaignsView = {
         form.querySelector("[data-wizard-next]").hidden = step === maxStep;
         form.querySelector("[data-wizard-submit]").hidden = step !== maxStep;
 
+        const fields = Object.fromEntries(new FormData(form));
+        const open = fields.visibility === "open";
+        form.querySelector("[data-market-fields]").hidden = !open;
+        form.querySelector("[data-market-estimate]").textContent = `${fields.targetBloggerCount} × ${money(fields.maxPricePerBlogger)} = ${money(fields.targetBloggerCount * fields.maxPricePerBlogger)}. Фактические цены ограничены общим бюджетом.`;
+        form.querySelector("[data-wizard-submit]").textContent = open ? "Сохранить черновик набора" : "Создать кампанию";
+        const recommended = getState().bloggers.filter(blogger => blogger.category === form.elements.category.value);
+        const candidates = recommended.length ? recommended : getState().bloggers;
+        form.querySelector("[data-ai-bloggers]").textContent = candidates.slice(0,3).map(blogger => blogger.displayName || blogger.name).join(", ") + ". Уточните аудиторию и стоимость перед приглашением.";
+        form.querySelector("[data-ai-formats]").textContent = `${platform} · ${money(budget)} · до ${form.elements.deadline.value}`;
+        sessionStorage.setItem(draftKey, JSON.stringify(Object.fromEntries([...form.elements].filter(input => input.name && input.type !== "file").map(input => [input.name,input.value]))));
         form.querySelector("[data-ai-title]").textContent = title;
         form.querySelector("[data-ai-brief]").textContent = `${description} Цель: ${goal}.`;
         form.querySelector("[data-ai-kpi]").textContent = `Бюджет ${money(budget)}: охват, клики, ER и отчет по публикации.`;
@@ -273,6 +279,13 @@ export const campaignsView = {
       };
 
       form.querySelector("[data-wizard-next]")?.addEventListener("click", () => {
+        const fields = [...form.querySelectorAll(`[data-wizard-step="${step}"] input, [data-wizard-step="${step}"] textarea`)];
+        const invalid = fields.find(field => !field.checkValidity());
+        if (invalid) { invalid.closest("details")?.setAttribute("open", ""); invalid.reportValidity(); return; }
+        try {
+          if (step === 3) marketFields(Object.fromEntries(new FormData(form)));
+          form.querySelector("[data-wizard-error]").textContent = "";
+        } catch(error) { form.querySelector("[data-wizard-error]").textContent = error.message; return; }
         step = Math.min(maxStep, step + 1);
         updateWizard();
       });
@@ -283,7 +296,10 @@ export const campaignsView = {
       form.addEventListener("input", updateWizard);
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        createCampaign({
+        if(step!==maxStep)return;
+        let created;
+        try { created = createCampaign({
+          ...Object.fromEntries(new FormData(form)),
           title: form.elements.title.value.trim(),
           description: `${form.elements.description.value.trim()}\n\nЦель: ${form.elements.goal.value.trim()}`,
           budget: form.elements.budget.value,
@@ -293,6 +309,11 @@ export const campaignsView = {
           requirements: form.elements.requirements.value.trim(),
           attachments: Array.from(form.elements.attachments.files || []).map((file) => file.name),
         });
+        } catch(error) { form.querySelector("[data-wizard-error]").textContent=error.message; return; }
+        sessionStorage.setItem("vbloge.activeCampaign", created.id);
+        sessionStorage.removeItem(draftKey);
+        sessionStorage.removeItem("vbloge.resumeWizard");
+        if(created.visibility==="open"){router.go(`/campaigns/${created.id}`);return;}
         showSuccessToast("Кампания создана. Открываю подбор блогеров.");
         window.setTimeout(() => router.go("/bloggers"), 650);
       });

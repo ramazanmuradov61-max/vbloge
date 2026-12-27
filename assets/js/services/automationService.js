@@ -1,4 +1,4 @@
-import { enrichDeal, getState } from "../store.js";
+import { demoCreatorId, enrichDeal, getState } from "../store.js";
 import { workflowEngine } from "./workflowEngine.js";
 
 const dealHref = (deal) => `#/deals/${deal.id}`;
@@ -7,7 +7,7 @@ export const automationService = {
   suggestions({ role = getState().currentRole || "buyer", limit = 4 } = {}) {
     const state = getState();
     const isBlogger = role === "blogger";
-    const visibleDeals = state.deals.filter((deal) => !isBlogger || deal.bloggerId === "mila-fresh").map(enrichDeal);
+    const visibleDeals = state.deals.filter((deal) => !isBlogger || deal.bloggerId === demoCreatorId).map(enrichDeal);
     const items = [];
 
     visibleDeals.forEach((deal) => {
@@ -16,13 +16,13 @@ export const automationService = {
       const report = state.dealReports?.[deal.id];
       const messages = state.messages?.[deal.chatId] || [];
 
-      if (workflow.current.key === "created" || /приглаш/i.test(`${deal.status} ${deal.stage}`)) {
+      if (deal.stageIndex===0 && state.invitations.some(i=>i.id===deal.invitationId && i.status==="Pending")) {
         items.push({
           id: `acceptance-${deal.id}`,
           priority: 85,
           tone: "orange",
           title: isBlogger ? "Проверьте новое приглашение" : "Блогер еще не подтвердил участие",
-          text: isBlogger ? "Откройте условия и примите решение." : "AI подготовит мягкое напоминание, если ответа не будет.",
+          text: isBlogger ? "Откройте условия и примите решение." : "Проверьте условия приглашения и обсудите их с автором.",
           href: isBlogger ? "#/invitations" : dealHref(deal),
           action: isBlogger ? "Посмотреть" : "Открыть сделку",
         });
@@ -34,7 +34,7 @@ export const automationService = {
           priority: 78,
           tone: "blue",
           title: "Подготовить напоминание",
-          text: `${deal.blogger?.name || "Блогер"} давно не обновлял статус по креативу.`,
+          text: `${deal.campaign?.title || "Кампания"} · уточните срок подготовки материала.`,
           href: dealHref(deal),
           action: "Открыть сделку",
         });
